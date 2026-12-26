@@ -10,9 +10,11 @@ import hashlib
 import time
 import random
 import math
+import uuid
+from html import escape
 from datetime import datetime, timedelta
 from http.server import HTTPServer, BaseHTTPRequestHandler
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, parse_qs, urlencode
 
 DB_FILE = "analytics.db"
 
@@ -369,7 +371,7 @@ def get_dashboard_html(site_id, days_filter=30):
         cur = conn.cursor()
         cur.execute("SELECT domain FROM sites WHERE id=?", (site_id,))
         row = cur.fetchone()
-        domain = row[0] if row else "unknown.com"
+        domain = escape(row[0] if row else "unknown.com")
         
         cutoff_time = int(time.time()) - (days_filter * 86400)
         
@@ -432,11 +434,12 @@ def get_dashboard_html(site_id, days_filter=30):
         is_bot = v[5] >= 0.8
         status = "<span class='status-badge' style='color:#ef4444; background: rgba(239, 68, 68, 0.1); border-color: rgba(239, 68, 68, 0.2);'>Bot (ML Block)</span>" if is_bot else "<span class='status-badge'>Human</span>"
         time_str = datetime.fromtimestamp(v[4]).strftime('%H:%M:%S')
-        recent_rows += f"<tr><td style='color:#cbd5e1; font-family:monospace;'>{v[0]}</td><td style='color:#94a3b8;'>{v[1]}</td><td>{v[2]}</td><td>{v[3]}</td><td style='color:#64748b;'>{time_str}</td><td>{status}</td></tr>"
+        recent_rows += f"<tr><td style='color:#cbd5e1; font-family:monospace;'>{escape(str(v[0]))}</td><td style='color:#94a3b8;'>{escape(str(v[1]))}</td><td>{escape(str(v[2]))}</td><td>{escape(str(v[3]))}</td><td style='color:#64748b;'>{time_str}</td><td>{status}</td></tr>"
     
     btn_7 = 'class="toggle-btn active"' if days_filter == 7 else 'class="toggle-btn"'
     btn_30 = 'class="toggle-btn active"' if days_filter == 30 else 'class="toggle-btn"'
 
+    site_query = urlencode({'site': site_id})
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>{domain} | Dashboard</title><style>
     body {{ font-family: -apple-system, sans-serif; background: #0b101a; color: white; margin: 0; padding: 2rem; }}
     .header {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 2rem; }}
@@ -460,8 +463,8 @@ def get_dashboard_html(site_id, days_filter=30):
         <div class="site-selector"><div class="dot"></div> {domain}</div>
         <div style="display: flex; gap: 1rem; align-items: center;">
             <div>
-                <button {btn_7} onclick="window.location.href='/dashboard?site={site_id}&days=7'">7 days</button>
-                <button {btn_30} onclick="window.location.href='/dashboard?site={site_id}&days=30'">30 days</button>
+                <button {btn_7} onclick="window.location.href='/dashboard?{site_query}&amp;days=7'">7 days</button>
+                <button {btn_30} onclick="window.location.href='/dashboard?{site_query}&amp;days=30'">30 days</button>
             </div>
             <button onclick="localStorage.removeItem('zt_user'); window.location.href='/';" style="background: transparent; color: #ef4444; border: none; font-weight: bold; cursor: pointer; margin-left: 1rem;">Logout</button>
         </div>
@@ -540,21 +543,49 @@ class ZeroTrackHandler(BaseHTTPRequestHandler):
             self.wfile.write(TRACKER_JS.encode('utf-8'))
         elif parsed.path == '/dashboard':
             site_id = qs.get('site', [''])[0]
-            days = int(qs.get('days', ['30'])[0])
-            if not site_id: self._send_html("Error: Missing site ID.")
-            else: self._send_html(get_dashboard_html(site_id, days))
+            try:
+                days = int(qs.get('days', ['30'])[0])
+            except ValueError:
+                self.send_error(400, 'Invalid day range')
+                return
+            if days not in (7, 30) or not site_id:
+                self.send_error(400, 'Expected site ID and 7 or 30 days')
+                return
+            with sqlite3.connect(DB_FILE) as conn:
+                exists = conn.execute("SELECT 1 FROM sites WHERE id=?", (site_id,)).fetchone()
+            if not exists:
+                self.send_error(404, 'Site not found')
+                return
+            self._send_html(get_dashboard_html(site_id, days))
         else:
             self.send_response(404)
             self.end_headers()
 
+    def _read_json(self):
+        try:
+            length = int(self.headers.get('Content-Length', 0))
+            if not 0 < length <= 65536:
+                self.send_error(413 if length > 65536 else 400, 'Invalid payload length')
+                return None
+            payload = json.loads(self.rfile.read(length).decode('utf-8'))
+            if not isinstance(payload, dict):
+                raise ValueError('Expected object')
+            return payload
+        except (ValueError, UnicodeError):
+            self.send_error(400, 'Invalid JSON object')
+            return None
+
     def do_POST(self):
         if self.path == '/api/register':
-            length = int(self.headers.get('Content-Length', 0))
-            payload = json.loads(self.rfile.read(length).decode('utf-8'))
+            payload = self._read_json()
+            if payload is None: return
             
             domain = payload.get('domain', 'unknown.com')
-            account_id = f"user_{int(time.time())}"
-            site_id = f"site_{int(time.time())}"
+            if not isinstance(domain, str) or not domain.strip() or len(domain) > 253:
+                self.send_error(400, 'Invalid domain')
+                return
+            account_id = f"user_{uuid.uuid4().hex}"
+            site_id = f"site_{uuid.uuid4().hex}"
             
             with sqlite3.connect(DB_FILE) as conn:
                 conn.execute("INSERT INTO accounts (id, name) VALUES (?, ?)", (account_id, "User"))
@@ -567,8 +598,8 @@ class ZeroTrackHandler(BaseHTTPRequestHandler):
             self.wfile.write(json.dumps({"success": True, "site_id": site_id}).encode('utf-8'))
             
         elif self.path == '/api/track':
-            length = int(self.headers.get('Content-Length', 0))
-            payload = json.loads(self.rfile.read(length).decode('utf-8'))
+            payload = self._read_json()
+            if payload is None: return
             
             site = payload.get('site_id', 'demo')
             path = payload.get('path', '/')
@@ -578,8 +609,19 @@ class ZeroTrackHandler(BaseHTTPRequestHandler):
             ua = self.headers.get('User-Agent', '')
             ip = self.client_address[0]
             
+            if not all(isinstance(value, str) and len(value) <= 2048 for value in (site, path, utm)):
+                self.send_error(400, 'Invalid telemetry strings')
+                return
+            if not all(type(value) in (int, float) and 0 <= value <= 10**9 for value in (load_time, interactions)):
+                self.send_error(400, 'Invalid telemetry numbers')
+                return
+            with sqlite3.connect(DB_FILE) as conn:
+                exists = conn.execute("SELECT 1 FROM sites WHERE id=?", (site,)).fetchone()
+            if not exists:
+                self.send_error(404, 'Site not found')
+                return
             bot_prob = detector.predict_bot_probability(load_time, interactions)
-            
+
             daily_salt = str(int(time.time() // 86400))
             session = hashlib.sha256(f"{ip}-{ua}-{daily_salt}".encode('utf-8')).hexdigest()[:8]
             device = "Mobile" if any(m in ua for m in ["Mobi", "Android", "iPhone"]) else "Desktop"
@@ -593,6 +635,8 @@ class ZeroTrackHandler(BaseHTTPRequestHandler):
             self.send_header('Access-Control-Allow-Origin', '*')
             self.end_headers()
             self.wfile.write(b"OK")
+        else:
+            self.send_error(404)
 
 if __name__ == '__main__':
     init_db()
