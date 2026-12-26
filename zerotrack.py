@@ -373,26 +373,31 @@ def get_dashboard_html(site_id, days_filter=30):
         row = cur.fetchone()
         domain = escape(row[0] if row else "unknown.com")
         
-        cutoff_time = int(time.time()) - (days_filter * 86400)
+        # Use one snapshot and local-calendar boundaries for the selected range.
+        # The chart's day buckets and its summary cards must cover the same rows.
+        now = int(time.time())
+        today = datetime.fromtimestamp(now)
+        first_day = today.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=days_filter - 1)
+        cutoff_time = int(first_day.timestamp())
         
-        cur.execute("SELECT COUNT(*), COUNT(DISTINCT session_hash) FROM pageviews WHERE site_id=? AND timestamp >= ? AND bot_prob < 0.8", (site_id, cutoff_time))
+        cur.execute("SELECT COUNT(*), COUNT(DISTINCT session_hash) FROM pageviews WHERE site_id=? AND timestamp BETWEEN ? AND ? AND bot_prob < 0.8", (site_id, cutoff_time, now))
         total_views, unique_visitors = cur.fetchone()
         
-        cur.execute("SELECT COUNT(*) FROM pageviews WHERE site_id=? AND timestamp >= ? AND bot_prob >= 0.8", (site_id, cutoff_time))
+        cur.execute("SELECT COUNT(*) FROM pageviews WHERE site_id=? AND timestamp BETWEEN ? AND ? AND bot_prob >= 0.8", (site_id, cutoff_time, now))
         bot_blocks = cur.fetchone()[0]
         
-        cur.execute("SELECT AVG(load_time) FROM pageviews WHERE site_id=? AND timestamp >= ? AND bot_prob < 0.8", (site_id, cutoff_time))
+        cur.execute("SELECT AVG(load_time) FROM pageviews WHERE site_id=? AND timestamp BETWEEN ? AND ? AND bot_prob < 0.8", (site_id, cutoff_time, now))
         avg_load = cur.fetchone()[0]
-        avg_load_str = f"{int(avg_load)} ms" if avg_load else "N/A"
+        avg_load_str = f"{int(avg_load)} ms" if avg_load is not None else "N/A"
         
-        five_min_ago = int(time.time()) - 300
+        five_min_ago = now - 300
         
         # 1. Marketing Metric: Only count verified humans
-        cur.execute("SELECT COUNT(DISTINCT session_hash) FROM pageviews WHERE site_id=? AND timestamp >= ? AND bot_prob < 0.8", (site_id, five_min_ago))
+        cur.execute("SELECT COUNT(DISTINCT session_hash) FROM pageviews WHERE site_id=? AND timestamp BETWEEN ? AND ? AND bot_prob < 0.8", (site_id, five_min_ago, now))
         human_active_now = cur.fetchone()[0]
         
         # 2. Infrastructure Metric: Count all incoming connections (Humans + Bots hitting the ML engine)
-        cur.execute("SELECT COUNT(DISTINCT session_hash) FROM pageviews WHERE site_id=? AND timestamp >= ?", (site_id, five_min_ago))
+        cur.execute("SELECT COUNT(DISTINCT session_hash) FROM pageviews WHERE site_id=? AND timestamp BETWEEN ? AND ?", (site_id, five_min_ago, now))
         total_connections = cur.fetchone()[0]
         
         max_capacity = 500 # Lowered threshold so the attack triggers RED
@@ -417,14 +422,13 @@ def get_dashboard_html(site_id, days_filter=30):
             <div style="font-size: 0.8rem; color: {alert_color};">● {alert_text}</div>
         </div>"""
         
-        today = datetime.now()
         chart_data = {(today - timedelta(days=i)).strftime('%Y-%m-%d'): 0 for i in range(days_filter-1, -1, -1)}
-        cur.execute("SELECT date(timestamp, 'unixepoch', 'localtime'), COUNT(*) FROM pageviews WHERE site_id=? AND timestamp >= ? AND bot_prob < 0.8 GROUP BY 1", (site_id, cutoff_time))
+        cur.execute("SELECT date(timestamp, 'unixepoch', 'localtime'), COUNT(*) FROM pageviews WHERE site_id=? AND timestamp BETWEEN ? AND ? AND bot_prob < 0.8 GROUP BY 1", (site_id, cutoff_time, now))
         for date_str, count in cur.fetchall():
             if date_str in chart_data: chart_data[date_str] = count
                 
-        # Get latest 6 visitors, allowing bot traffic to show
-        cur.execute("SELECT session_hash, os_type, path, duration, timestamp, bot_prob FROM pageviews WHERE site_id=? ORDER BY timestamp DESC LIMIT 6", (site_id,))
+        # Get latest 6 visitors in the selected calendar window, including bots
+        cur.execute("SELECT session_hash, os_type, path, duration, timestamp, bot_prob FROM pageviews WHERE site_id=? AND timestamp BETWEEN ? AND ? ORDER BY timestamp DESC LIMIT 6", (site_id, cutoff_time, now))
         recent_visitors = cur.fetchall()
 
     svg_chart = generate_dark_svg_chart(chart_data)

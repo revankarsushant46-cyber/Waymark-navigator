@@ -3,6 +3,7 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from datetime import datetime, timedelta
 from http.client import HTTPConnection
 from pathlib import Path
 from unittest.mock import patch
@@ -81,6 +82,61 @@ class ApiTests(unittest.TestCase):
         self.assertNotIn('/a&lt;b&gt;', self.request('GET', '/dashboard?site=' + other)[1])
         with sqlite3.connect(self.db) as conn:
             self.assertEqual(conn.execute('SELECT COUNT(*) FROM pageviews').fetchone()[0], 1)
+
+    def test_dashboard_calendar_window_matches_cards_chart_and_feed(self):
+        site = self.register()
+        other = self.register('other.test')
+        now = datetime(2026, 3, 10, 12, 0)
+        midnight = now.replace(hour=0)
+
+        class FrozenDatetime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return now if tz is None else now.astimezone(tz)
+
+        for days in (7, 30):
+            with self.subTest(days=days):
+                cutoff = midnight - timedelta(days=days - 1)
+                rows = [
+                    (cutoff - timedelta(seconds=1), site, '/before-window', 0, .1, 'old'),
+                    (cutoff, site, '/window-start', 0, .1, 'human-start'),
+                    (now - timedelta(seconds=10), site, '/within-window', 0, .1, 'human-now'),
+                    (now, site, '/bot-within', 0, .95, 'bot-now'),
+                    (now + timedelta(seconds=1), site, '/future', 0, .1, 'future'),
+                    (now, other, '/other-site', 0, .1, 'other'),
+                ]
+                with sqlite3.connect(self.db) as conn:
+                    conn.execute('DELETE FROM pageviews')
+                    conn.executemany(
+                        'INSERT INTO pageviews (timestamp, site_id, path, load_time, bot_prob, session_hash) VALUES (?, ?, ?, ?, ?, ?)',
+                        [(int(ts.timestamp()), sid, path, load, bot, session)
+                         for ts, sid, path, load, bot, session in rows],
+                    )
+                with patch('zerotrack.time.time', return_value=now.timestamp()), patch('zerotrack.datetime', FrozenDatetime), patch(
+                    'zerotrack.generate_dark_svg_chart', wraps=zerotrack.generate_dark_svg_chart
+                ) as chart:
+                    status, html = self.request('GET', f'/dashboard?site={site}&days={days}')
+                self.assertEqual(status, 200)
+                data = chart.call_args.args[0]
+                self.assertEqual(len(data), days)
+                self.assertEqual(list(data)[0], cutoff.date().isoformat())
+                self.assertEqual(list(data)[-1], now.date().isoformat())
+                self.assertIn('Unique visitors</div><div class="metric-val">2', html)
+                self.assertEqual(sum(data.values()), 2)
+                self.assertIn('Bots Blocked (ML)</div><div class="metric-val" style="color:#ef4444;">1', html)
+                self.assertIn('Avg. Load Time</div><div class="metric-val">0 ms', html)
+                self.assertIn('2 / 500 Connections', html)
+                self.assertIn('/window-start', html)
+                self.assertIn('/bot-within', html)
+                self.assertNotIn('/before-window', html)
+                self.assertNotIn('/future', html)
+                self.assertNotIn('/other-site', html)
+
+    def test_dashboard_empty_average_remains_unavailable(self):
+        site = self.register()
+        status, html = self.request('GET', f'/dashboard?site={site}&days=7')
+        self.assertEqual(status, 200)
+        self.assertIn('Avg. Load Time</div><div class="metric-val">N/A', html)
 
     def test_invalid_requests_rejected(self):
         self.assertEqual(self.request('POST', '/api/register', 'not json')[0], 400)
