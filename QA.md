@@ -4,7 +4,10 @@ Run `python -m unittest discover -s tests -v` from the root. Uses a temporary
 SQLite file, an ephemeral loopback HTTP server and mocked demo seeding. No
 external requests or attack simulator are involved. Covers landing/tracker
 routes, registration collisions, request validation, per-site aggregation,
-safe HTML output, representative classifier inputs and chart rendering.
+safe HTML output, representative classifier inputs and chart rendering. The dashboard
+uses server-local calendar days (including today) for both 7-day and 30-day
+selections; tests check boundary rows, future rows, site isolation, recent feed
+and the difference between zero latency and missing data.
 
 ## Before deployment
 
