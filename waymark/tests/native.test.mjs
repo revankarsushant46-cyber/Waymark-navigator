@@ -56,7 +56,7 @@ test("native host framing, installed origin, real isolated capture, verify, redi
     assert.equal(cancelled.code,"RUNNER_CANCELLED");
     assert.equal(state.effects,0);assert.equal(trapHits,0);assert.ok(state.events.every(e=>e.method==="GET"&&!e.hasCookie&&!e.hasAuthorization));
     const bundle=path.join(temp,"runner");const pack=spawnSync(process.execPath,[fileURLToPath(new URL("../native/package.mjs",import.meta.url)),bundle]);
-    assert.equal(pack.status,0,pack.stderr.toString());assert.equal(JSON.parse(await readFile(path.join(bundle,"package.json"),"utf8")).version,"0.9.0");
+    assert.equal(pack.status,0,pack.stderr.toString());assert.equal(JSON.parse(await readFile(path.join(bundle,"package.json"),"utf8")).version,"0.9.1");
     assert.ok((await readFile(path.join(bundle,"native","install-windows.ps1"),"utf8")).includes("HKCU:"));
   }finally{await close(server);await close(trap);await rm(temp,{recursive:true,force:true});}
 });

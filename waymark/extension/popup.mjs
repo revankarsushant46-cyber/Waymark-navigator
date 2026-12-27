@@ -1,5 +1,6 @@
 import {LIMITS,parseArtifact,validateRoute,validateGraph,artifactJSON} from "./model.mjs";
 import {sessionKey,scopeOf,newSession,bindRoute,evaluateSession,armManual,inspectDocument,routeAllowed} from "./inspector.mjs";
+import {reviewRoute} from "./route-review.mjs";
 import {routeLanes,isRejected} from "./routes.mjs";
 import {LIBRARY_KEY,validateLibrary,validateBackup,backupLibrary,BACKUP_MAX_BYTES} from "./session-library.mjs";
 const $=id=>document.getElementById(id);let active=null,scope=null,session=null,observation=null,busy=false,job=null,capture=null,goal=null,library=[];
@@ -18,7 +19,7 @@ function render(){
     step?"Step "+(session.index+1)+" · observe "+step.from+" then follow "+step.href+" to "+step.to+" manually.":"No route loaded, or final destination observed. Redirect history unverified.";
   $("tab-mode").textContent=session?.kind==="loopback"?"Owned local session":session?.kind==="https"?"Passive HTTPS session":"Current-tab session";
   $("route-export").disabled=!session?.route;$("save").disabled=!session?.route;
-  renderRunner();renderLibrary();
+  renderRunner();renderLibrary();renderReview();
 }
 $("inspect").addEventListener("click",async()=>{
   if(busy)return;busy=true;$("inspect").disabled=true;$("reset").disabled=true;$("import").disabled=true;$("arm").disabled=true;$("evidence").hidden=true;observation=null;
@@ -148,7 +149,7 @@ $("save-route").addEventListener("submit",async event=>{
   if(response?.ok){$("route-name").value="";message("Route saved on this device.");}else message("Local route library is full or unavailable.",true);
 });
 chrome.storage.onChanged.addListener((changes,area)=>{
-  if(area==="session"&&active){const key="waymark-job:"+active.id;const ck="waymark-capture:"+active.id;if(changes[ck])capture=changes[ck].newValue??null;if(changes[key])job=changes[key].newValue??null;if(changes[ck]||changes[key])renderRunner();}
+  if(area==="session"&&active){const key="waymark-job:"+active.id;const ck="waymark-capture:"+active.id;if(changes[ck])capture=changes[ck].newValue??null;if(changes[key])job=changes[key].newValue??null;if(changes[ck]||changes[key]){renderRunner();renderReview();}}
   if(area==="local"&&changes[LIBRARY_KEY]){try{library=validateLibrary(changes[LIBRARY_KEY].newValue??[]);}catch{library=[];}renderLibrary();}
 });
 (async()=>{try{
@@ -167,4 +168,34 @@ $("backup-file").addEventListener("change",async e=>{
     if(!result?.ok)throw Error("Merge rejected");message("Backup merged into this device’s library.");
   }catch{message("Backup rejected: invalid data, conflicting route ID, or library limit. No entries changed.",true);}
   finally{e.target.value="";}
+});
+
+let reviewed=null;
+function renderReview(){
+  reviewed=null;const route=session?.route;
+  $("route-review").hidden=!route;$("review-export").disabled=true;$("review-alternate").hidden=true;
+  const rows=$("review-steps");rows.replaceChildren();
+  if(!route)return;
+  $("review-summary").textContent=route.start+" → "+route.destination+" · "+route.cost+" GET hops";
+  const graph=graphFromJob();
+  if(!graph){$("review-status").textContent="No matching isolated capture. Capture your owned fixture to compare this route.";return;}
+  try{reviewed=reviewRoute(route,graph,session.excludedPaths??[]);}catch{$("review-status").textContent="Recorded graph or route is unavailable.";return;}
+  const names={matched:"Matched recorded evidence",changed:"Changed document path",inconclusive:"Incomplete evidence"};
+  $("review-status").textContent=names[reviewed.status]+" · capture "+reviewed.captureStatus+". Not live reachability or a security verdict.";
+  for(const row of reviewed.checks){
+    const section=E("div",undefined,"result-row"),status=row.status==="matched"?"Matched":row.status==="changed"?"Changed":"Not observed";
+    section.append(E("strong",status,row.status==="changed"?"blocked":row.status==="matched"?"good":"unknown"),
+      E("code",row.from+" → "+row.href),
+      E("p","Expected: "+[row.expected.href,...row.expected.redirects].join(" → ")),
+      E("p",row.observed?"Observed: "+[row.observed.href,...row.observed.redirects].join(" → "):"No matching link recorded."));
+    rows.append(section);
+  }
+  $("review-export").disabled=false;
+  $("review-alternate").hidden=!reviewed.candidate;
+}
+$("review-export").addEventListener("click",()=>{if(reviewed)download(reviewed,"waymark-drift.json");});
+$("review-alternate").addEventListener("click",async()=>{
+  if(!reviewed?.candidate||!session||!compatible())return;
+  try{const candidate=reviewed.candidate;await persist(bindRoute(session,candidate));observation=null;message("Observed alternative selected. Verify explicitly in the isolated runner.");render();}
+  catch{message("Alternative no longer matches this session.",true);}
 });

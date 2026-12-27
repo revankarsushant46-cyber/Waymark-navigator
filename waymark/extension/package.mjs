@@ -12,3 +12,6 @@ await cp(resolve(root,"../workspace/assets"),resolve(dest,"assets"),{recursive:t
 for(const file of ["native-protocol.mjs","routes.mjs"])await copyFile(resolve(root,"../lib/"+file),resolve(dest,file));
 
 await copyFile(resolve(root,"session-library.mjs"),resolve(dest,"session-library.mjs"));
+
+await copyFile(resolve(root,"route-review.mjs"),resolve(dest,"route-review.mjs"));
+await copyFile(resolve(root,"../lib/audit.mjs"),resolve(dest,"audit.mjs"));

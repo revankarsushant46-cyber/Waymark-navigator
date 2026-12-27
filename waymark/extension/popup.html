@@ -27,10 +27,11 @@
 <section id="routes-panel" class="panel" hidden>
   <h2>Route library</h2><p id="guide">Owned-loopback routes only. Manual guide does not verify redirects.</p>
   <div class="actions"><button id="import" disabled>Import route</button><button id="arm" disabled>Prepare next step</button><button id="route-export" disabled>Export route</button><input id="file" type="file" accept=".waymark,.json" hidden></div>
+  <section id="route-review" hidden><h3>Selected route evidence</h3><p id="review-summary"></p><p id="review-status" role="status"></p><div id="review-steps" class="results"></div><div class="actions"><button id="review-alternate" hidden>Use observed alternative</button><button id="review-export" disabled>Export drift report</button></div></section>
   <form id="save-route"><label for="route-name">Save this route locally</label><input id="route-name" maxlength="64" placeholder="Route name" required><button id="save" disabled>Save route</button></form>
   <div class="actions"><button id="backup-export" disabled>Back up library</button><button id="backup-import">Restore backup</button><input id="backup-file" type="file" accept=".json,application/json" hidden></div><div id="saved-routes" class="results"></div>
   <p class="hint">Saved library contains only explicitly saved owned-loopback route files. Up to eight entries across all local origins. Backups merge without replacing existing IDs. No remote URLs, credentials, or search text.</p>
 </section>
 </main>
-<footer>WAYMARK · 0.9 · PREVIEW <span>No security guarantee</span></footer>
+<footer>WAYMARK · 0.9.1 · PREVIEW <span>No security guarantee</span></footer>
 <script type="module" src="popup.mjs"></script></body></html>

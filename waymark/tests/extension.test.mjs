@@ -13,7 +13,7 @@ test("package and load actual MV3 extension; pure per-tab guard and bounded real
   const dest=path.join(tmp,"extension"),script=fileURLToPath(new URL("../extension/package.mjs",import.meta.url));
   const packaged=spawnSync(process.execPath,[script,dest]);assert.equal(packaged.status,0,packaged.stderr.toString());
   const manifest=JSON.parse(await readFile(path.join(dest,"manifest.json"),"utf8"));
-  assert.deepEqual(manifest.permissions,["activeTab","scripting","storage"]);assert.equal(manifest.host_permissions,undefined);assert.equal(manifest.version,"0.9.0");assert.deepEqual(manifest.optional_permissions,["nativeMessaging"]);
+  assert.deepEqual(manifest.permissions,["activeTab","scripting","storage"]);assert.equal(manifest.host_permissions,undefined);assert.equal(manifest.version,"0.9.1");assert.deepEqual(manifest.optional_permissions,["nativeMessaging"]);
   for(const filename of Object.values(manifest.icons)){const icon=await readFile(path.join(dest,filename));assert.equal(icon.subarray(1,4).toString(),"PNG");}
   const {scopeOf,newSession,bindRoute,evaluateSession,armManual,inspectDocument,sessionKey}=await import(pathToFileURL(path.join(dest,"inspector.mjs")));
   const {server}=createFixture(),origin=await listen(server);
@@ -21,6 +21,17 @@ test("package and load actual MV3 extension; pure per-tab guard and bounded real
   assert.equal(remote.path,null);assert.equal(remote.origin,"https://example.test");assert.equal(scopeOf("http://example.test"),null);
   const second=newSession(remote),first=bindRoute(newSession(local),{schema:"waymark.route",version:1,origin,start:"/",destination:"/docs",steps:[{from:"/",href:"/docs",to:"/docs",redirects:[],cost:1}],cost:1});
   const obs={barrier:false,links:["/docs"]},ready=evaluateSession(first,local,obs),armed=armManual(ready,local,obs);
+  const {reviewRoute}=await import(pathToFileURL(path.join(dest,"route-review.mjs")));
+  const graph={schema:"waymark.graph",version:1,origin,entry:"/",nodes:["/","/docs","/guide"],edges:[...first.route.steps],diagnostics:{status:"complete",reason:"NONE",requests:3,skipped:0}};
+  assert.equal(reviewRoute(first.route,graph).status,"matched");
+  const changed={...graph,edges:[{from:"/",href:"/docs",to:"/guide",redirects:["/guide"],cost:2},{from:"/guide",href:"/docs",to:"/docs",redirects:[],cost:1}]};
+  const drift=reviewRoute(first.route,changed);
+  assert.equal(drift.status,"changed");assert.equal(drift.checks[0].observed.to,"/guide");
+  // A second observed direct edge is independent of the now-changed alias.
+  const alternative={...changed,edges:[...changed.edges,{from:"/",href:"/guide",to:"/guide",redirects:[],cost:1}]};
+  assert.equal(reviewRoute(first.route,alternative).candidate.cost,2);
+  assert.equal(reviewRoute(first.route,alternative,["/guide"]).candidate,null);
+  assert.equal(reviewRoute(first.route,{...graph,edges:[],diagnostics:{status:"bounded",reason:"PAGE_BUDGET",requests:1,skipped:0}}).status,"inconclusive");
   assert.equal(armed.pending,true);assert.equal(evaluateSession(armed,scopeOf(origin+"/docs"),obs).index,1);
   assert.equal(evaluateSession(armed,local,obs).stopped,true);assert.equal(second.route,null);
   assert.notEqual(sessionKey(11),sessionKey(12));assert.equal(evaluateSession(ready,remote,obs).stopped,true);
@@ -45,7 +56,7 @@ test("package and load actual MV3 extension; pure per-tab guard and bounded real
     await popup.locator("#view-runner").click();assert.equal(await popup.locator("#capture").isDisabled(),true);
     const denied=await popup.evaluate(async origin=>chrome.runtime.sendMessage({type:"start-native",tabId:999999,request:{schema:"waymark.native",version:1,action:"capture",ownership:"owned-loopback",origin,start:"/"}}),origin);
     assert.equal(denied.code,"PERMISSION_REQUIRED");
-    await popup.locator("#view-routes").click();assert.equal(await popup.locator("#save").isDisabled(),true);
+    await popup.locator("#view-routes").click();assert.equal(await popup.locator("#save").isDisabled(),true);assert.equal(await popup.locator("#route-review").isHidden(),true);
     const entry={id:"00000000-0000-4000-8000-000000000001",name:"Portable route",route:first.route};
     const backup={schema:"waymark.route-library",version:1,items:[entry]};
     popup.on("dialog",d=>d.accept());
