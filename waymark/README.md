@@ -5,7 +5,7 @@
 **Map the links. Plan the route. Verify every hop.**
 
 [![Waymark CI](https://github.com/revankarsushant46-cyber/Waymark-navigator/actions/workflows/waymark.yml/badge.svg)](https://github.com/revankarsushant46-cyber/Waymark-navigator/actions/workflows/waymark.yml)
-![Version](https://img.shields.io/badge/Experiment-v0.3-14685e)
+![Version](https://img.shields.io/badge/Experiment-v0.4-14685e)
 ![Scope](https://img.shields.io/badge/Scope-owned%20loopback%20fixtures-47655b)
 
 </div>
@@ -16,7 +16,7 @@ routes using Dijkstra's algorithm, and exports a versioned, inspectable
 `.waymark` file. Replay stops if the observed link or verified redirect chain
 is missing or changed.
 
-**v0.3 deliberately supports only explicitly owned, read-only numeric-loopback
+**v0.4 deliberately supports only explicitly owned, read-only numeric-loopback
 HTTP fixtures** (e.g. `http://127.0.0.1:4180`). It does not crawl arbitrary
 websites, automate accounts, click buttons, submit forms, capture credentials,
 solve CAPTCHA, or attempt bot-detection evasion.
@@ -47,6 +47,26 @@ node cli.mjs discover --origin http://127.0.0.1:4180 --start / --owned-local --o
 node cli.mjs plan --graph map.json --from / --to /guide --out guide.waymark
 node cli.mjs replay --origin http://127.0.0.1:4180 --owned-local --route guide.waymark --out verified.json
 ```
+
+### Document outage sensitivity (offline)
+
+```sh
+node cli.mjs contingency --graph map.json --from / --to /guide --out contingency.json
+node cli.mjs plan --graph map.json --from / --to /guide --avoid-path /docs --out alternate.waymark
+```
+
+For each distinct document GET along the baseline shortest route (including
+endpoints and every redirect target), remove all observed edges whose source
+or requested path depends on that document, then recompute the shortest route.
+This prevents an alias sharing an unavailable redirect hop from being treated
+as a valid backup. An unavailable endpoint has no alternate. Results report
+cost, extra GET hops and number of steps, or no observed alternate. Capture
+status is retained; reports indicate evidence, not proof of live availability
+or measured reliability. The model assumes a single unavailable document and
+otherwise unchanged graph, not newly changed redirects. The bounded browser
+workspace allows explicit selection and export of a scenario; no navigation
+occurs. `contingency` returns 0 when baseline analysis succeeds, even if some
+cases have no alternate; 2 if no baseline route exists.
 
 ### Audit route drift (offline)
 
@@ -170,7 +190,7 @@ login, submit, pagination queries, or arbitrary site actions is attempted.
 
 ### Limits and failure behavior
 
-| Budget | v0.3 |
+| Budget | v0.4 |
 | --- | ---: |
 | Verified pages | 32 maximum (configurable lower) |
 | Eligible links per page | 32 |
@@ -232,4 +252,4 @@ For a future resource experiment, run repeat trials on an isolated environment
 with pinned versions, fixed site graph/route, cold and warm starts separated,
 whole process-tree peak memory and elapsed time measured by a trustworthy
 external monitor; verify identical graph/replay results before comparing.
-No performance or memory-saving claim is made in v0.3.
+No performance or memory-saving claim is made in v0.4.

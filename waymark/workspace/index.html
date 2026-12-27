@@ -47,6 +47,13 @@
     </aside>
   </div>
   <section class="pane audit-panel">
+  <div class="audit-head"><div><h2>Document outage analysis</h2><p>What if one baseline document becomes unavailable? Test every recorded GET target, including redirect hops, against this graph.</p></div><button id="contingency-reset" class="minor" disabled>Reset scenario</button></div>
+  <p class="audit-status" id="contingency-status" role="status">Choose endpoints to evaluate.</p>
+  <div id="contingency-cases" class="contingency-cases"></div>
+  <div class="audit-actions"><button id="contingency-export" class="minor" disabled>Export contingency JSON</button></div>
+  <p class="hint">No observed alternate does not prove that none exists. This graph-only what-if model issues no navigation or network request, and does not simulate failures changing redirect behavior.</p>
+</section>
+<section class="pane audit-panel">
   <div class="audit-head"><div><h2>Route drift audit</h2><p>Compare a saved route against the current graph, without contacting the fixture.</p></div>
   <button id="audit-import" class="minor">Import saved route</button><input type="file" id="route-file" accept=".waymark,.json,application/json" hidden></div>
   <p class="audit-status" id="audit-status" role="status">Import a saved .waymark to compare it with the graph above.</p>
@@ -54,7 +61,7 @@
   <div class="audit-actions"><button id="audit-plan" class="minor" disabled>Select candidate</button><button id="audit-export" class="minor" disabled>Export audit JSON</button></div>
   <p class="hint">Missing evidence is inconclusive, not proof of deletion. Discovery and replay require the local CLI; Blood Browser is not integrated.</p>
 </section>
-<footer class="footer"><span>v0.3 · numeric-loopback owned fixtures only</span><span>No crawling or credentials inside this workspace.</span></footer>
+<footer class="footer"><span>v0.4 · numeric-loopback owned fixtures only</span><span>No crawling or credentials inside this workspace.</span></footer>
 </main>
 <script type="module" src="/workspace/app.mjs"></script>
 </body></html>

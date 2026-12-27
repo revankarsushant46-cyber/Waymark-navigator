@@ -1,13 +1,15 @@
 import {fileURLToPath} from "node:url";
 import {LIMITS,WaymarkError,localOrigin,safePath,validateGraph,validateRoute,findRoute,artifactJSON} from "./lib/model.mjs";
+import {analyzeContingencies,planWithoutDocument} from "./lib/contingency.mjs";
 import {auditRoute} from "./lib/audit.mjs";
 import {discover,replayRoute} from "./lib/engine.mjs";
 import {readArtifact,ensureNewOutput,writeArtifact} from "./lib/artifacts.mjs";
 import {createWorkspaceServer} from "./lib/workspace-server.mjs";
 
-const usage=`Waymark Navigator · local experiment v0.3
+const usage=`Waymark Navigator · local experiment v0.4
   node cli.mjs discover --origin http://127.0.0.1:4180 --start / --owned-local --out map.json [--max-pages 16] [--max-requests 24]
-  node cli.mjs plan --graph map.json --from / --to /guide --out guide.waymark
+  node cli.mjs plan --graph map.json --from / --to /guide --out guide.waymark [--avoid-path /docs]
+  node cli.mjs contingency --graph map.json --from / --to /guide --out contingency.json
   node cli.mjs audit --graph updated.json --route guide.waymark --out audit.json
   node cli.mjs replay --origin http://127.0.0.1:4180 --owned-local --route guide.waymark [--out replay.json] [--max-requests 24]
   node cli.mjs workspace [--port 4175]
@@ -46,12 +48,19 @@ export async function main(argv){
     return 0;
   }
   if(command==="plan"){
-    const o=parseArgs(args,["graph","from","to","out"]);
+    const o=parseArgs(args,["graph","from","to","out"],["avoid-path"]);
     await ensureNewOutput(o.out,".waymark");
     const graph=validateGraph(await readArtifact(o.graph));
-    const route=findRoute(graph,o.from,o.to);
+    const route=o["avoid-path"]?planWithoutDocument(graph,o.from,o.to,o["avoid-path"]):findRoute(graph,o.from,o.to);
     if(!route)throw new WaymarkError("MISSING_LINK","No verified route in this graph.");
     await writeArtifact(o.out,route);process.stdout.write(artifactJSON(route));return 0;
+  }
+  if(command==="contingency"){
+    const o=parseArgs(args,["graph","from","to","out"]);
+    await ensureNewOutput(o.out,".json");
+    const result=analyzeContingencies(await readArtifact(o.graph),o.from,o.to);
+    await writeArtifact(o.out,result);process.stdout.write(artifactJSON(result));
+    return result.baseline?0:2;
   }
   if(command==="audit"){
     const o=parseArgs(args,["graph","route","out"]);

@@ -135,3 +135,57 @@ test("offline route audit distinguishes changed, unobserved and matched without 
   const zero=findRoute(source,"/","/");
   assert.equal(auditRoute(zero,source).status,"matched");
 });
+
+test("single-document outage removes every alias sharing a redirect dependency",async()=>{
+  const {analyzeContingencies,planWithoutDocument}=await import("../lib/contingency.mjs");
+  const g=graph(["/","/goal","/backup"],[
+    e("/","/alias-a","/goal",["/shared","/goal"]),
+    e("/","/alias-b","/goal",["/shared","/goal"]),
+    e("/","/reserve","/backup",["/res-hop","/backup"]),
+    e("/backup","/goal","/goal")]);
+  const report=analyzeContingencies(g,"/","/goal");
+  assert.equal(report.baseline.steps[0].href,"/alias-a");
+  assert.deepEqual(report.cases.map(c=>[c.path,c.cost]),[["/",null],["/alias-a",3],["/shared",4],["/goal",null]]);
+  assert.equal(planWithoutDocument(g,"/","/goal","/shared").steps[0].href,"/reserve");
+  assert.throws(()=>planWithoutDocument(g,"/unknown","/goal","/unknown"));
+  const partial={...g,diagnostics:{status:"bounded",reason:"PAGE_BUDGET",requests:3,skipped:0}};
+  assert.equal(analyzeContingencies(partial,"/","/goal").captureStatus,"bounded");
+  assert.equal(analyzeContingencies(g,"/goal","/goal").cases[0].cost,null);
+});
+test("contingency costs equal exhaustive simple paths under independently modeled document outages",async()=>{
+  const {analyzeContingencies,planWithoutDocument}=await import("../lib/contingency.mjs");
+  let seed=610;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/2**32);
+  for(let iteration=0;iteration<75;iteration++){
+    const nodes=["/","/a","/b","/c","/d","/e"],edges=[];
+    for(const from of nodes)for(const to of nodes)if(from!==to&&rnd()<.35){
+      const href=rnd()<.5?to:"/alias"+edges.length;
+      const redirects=href===to?[]:[...(rnd()<.5?["/shared"]:[]),to];
+      edges.push(e(from,href,to,redirects));
+    }
+    const g=graph(nodes,edges);
+    function brute(from,goal,blocked,seen){
+      if(from===blocked||goal===blocked)return Infinity;
+      if(from===goal)return 0;
+      let best=Infinity;
+      for(const link of edges)if(link.from===from&&!seen.has(link.to)){
+        const requests=[link.href,...link.redirects];
+        if(requests.some(target=>target===blocked))continue;
+        best=Math.min(best,requests.length+brute(link.to,goal,blocked,new Set([...seen,link.to])));
+      }
+      return best;
+    }
+    for(const from of nodes)for(const to of nodes){
+      const report=analyzeContingencies(g,from,to);
+      const baseline=brute(from,to,null,new Set([from]));
+      assert.equal(report.baseline?.cost??Infinity,baseline);
+      const expectedPaths=report.baseline?new Set([from,...report.baseline.steps.flatMap(link=>[link.href,...link.redirects])]):new Set();
+      assert.deepEqual(new Set(report.cases.map(c=>c.path)),expectedPaths);
+      for(const c of report.cases){
+        const expected=brute(from,to,c.path,new Set([from]));
+        assert.equal(c.cost??Infinity,expected);
+        assert.equal(planWithoutDocument(g,from,to,c.path)?.cost??Infinity,expected);
+        assert.equal(c.extraCost,Number.isFinite(expected)?expected-baseline:null);
+      }
+    }
+  }
+});
