@@ -5,7 +5,7 @@
 **Map the links. Plan the route. Verify every hop.**
 
 [![Waymark CI](https://github.com/revankarsushant46-cyber/Waymark-navigator/actions/workflows/waymark.yml/badge.svg)](https://github.com/revankarsushant46-cyber/Waymark-navigator/actions/workflows/waymark.yml)
-![Version](https://img.shields.io/badge/Experiment-v0.4-14685e)
+![Version](https://img.shields.io/badge/Experiment-v0.5-14685e)
 ![Scope](https://img.shields.io/badge/Scope-owned%20loopback%20fixtures-47655b)
 
 </div>
@@ -16,7 +16,7 @@ routes using Dijkstra's algorithm, and exports a versioned, inspectable
 `.waymark` file. Replay stops if the observed link or verified redirect chain
 is missing or changed.
 
-**v0.4 deliberately supports only explicitly owned, read-only numeric-loopback
+**v0.5 deliberately supports only explicitly owned, read-only numeric-loopback
 HTTP fixtures** (e.g. `http://127.0.0.1:4180`). It does not crawl arbitrary
 websites, automate accounts, click buttons, submit forms, capture credentials,
 solve CAPTCHA, or attempt bot-detection evasion.
@@ -94,6 +94,8 @@ Recoverable failed hrefs are memoized within a capture to avoid redundant GETs.
 For both discover and replay, lower the per-run HTTP request budget with
 `--max-requests N` (1–96); each redirect GET consumes that budget. This is a
 network work bound, not a measurement of browser memory or elapsed time.
+
+v0.5 also bounds accumulated eligible HTML body chunks (default 16 MiB, configurable via `--max-body-bytes`, hard configured maximum 96 MiB), and cumulative monotonic HTTP GET waiting (default 30,000 ms, configurable via `--max-network-ms`, maximum 480,000 ms). Failed/partial HTML consumes delivered chunk budget; rejected response headers/redirect bodies and OS/socket buffering are not counted. The byte limit is conservative body-work accounting, not a hard TCP traffic cap. Each GET deadline is clamped to the aggregate time remaining; event-loop scheduling and browser parsing can take longer. Discovery stops with `BODY_BUDGET` or `NETWORK_TIME_BUDGET` (bounded graph if at least one page observed); replay stops. If the saved route's exact GET cost plus the initial GET exceeds `--max-requests`, replay returns stopped with zero requests before starting Chromium. No automatic retries or fallback. Older strict v1 readers may reject the added diagnostic reason codes.
 
 The fixture's archived guide path redirects twice. Waymark prefers a route
 through `/docs` to `/guide` with **two GET hops**, rather than the archived
@@ -190,7 +192,7 @@ login, submit, pagination queries, or arbitrary site actions is attempted.
 
 ### Limits and failure behavior
 
-| Budget | v0.4 |
+| Budget | v0.5 |
 | --- | ---: |
 | Verified pages | 32 maximum (configurable lower) |
 | Eligible links per page | 32 |
@@ -198,6 +200,8 @@ login, submit, pagination queries, or arbitrary site actions is attempted.
 | Total document GETs per run | 96 maximum (configurable lower) |
 | Redirect hops per navigation | 3 |
 | HTML bytes per document | 1 MiB |
+| Aggregate eligible HTML body budget | 16 MiB default (96 MiB max) |
+| Aggregate HTTP GET waiting | 30 s default (480 s max) |
 | Artifact bytes | 2 MiB |
 | Per-document GET deadline | 5 s |
 
@@ -252,4 +256,4 @@ For a future resource experiment, run repeat trials on an isolated environment
 with pinned versions, fixed site graph/route, cold and warm starts separated,
 whole process-tree peak memory and elapsed time measured by a trustworthy
 external monitor; verify identical graph/replay results before comparing.
-No performance or memory-saving claim is made in v0.4.
+No performance or memory-saving claim is made in v0.5.

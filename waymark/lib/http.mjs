@@ -4,7 +4,7 @@ import http from "node:http";
 import {LIMITS, WaymarkError, localOrigin, safePath, resolveLink} from "./model.mjs";
 
 const error=(code,message)=>new WaymarkError(code,message);
-export function getOwnedDocument(origin,path,{timeoutMs=LIMITS.navigationMs,maxBytes=LIMITS.htmlBytes}={}) {
+export function getOwnedDocument(origin,path,{timeoutMs=LIMITS.navigationMs,maxBytes=LIMITS.htmlBytes,onBodyChunk=()=>{}}={}) {
   localOrigin(origin);safePath(path);
   return new Promise((resolve,reject)=>{
     let settled=false, timer, req;
@@ -41,6 +41,8 @@ export function getOwnedDocument(origin,path,{timeoutMs=LIMITS.navigationMs,maxB
         return done(error("RESPONSE_TOO_LARGE","HTML document exceeds byte budget."));
       let count=0;const buffers=[];
       res.on("data",chunk=>{
+        if(settled)return;
+        onBodyChunk(chunk.length);
         count+=chunk.length;
         if(count>maxBytes)done(error("RESPONSE_TOO_LARGE","HTML document exceeds byte budget."));
         else if(!settled)buffers.push(chunk);
@@ -85,4 +87,46 @@ export async function retrieveOwnedPage(origin,href,get,{maxRedirects=LIMITS.red
       throw error("REDIRECT_LOOP","Repeated redirect target.");
     redirects.push(next);path=next;
   }
+}
+
+/** Conservatively bound aggregate eligible HTML body work and HTTP waiting.
+ * Time is monotonic cumulative GET duration; not browser runtime or hard realtime.
+ * Byte accounting includes delivered partial/invalid HTML chunks, but not
+ * headers, redirect bodies, or bytes still buffered by the OS/socket. */
+export function createOwnedRetrievalGate(origin,{maxRequests=LIMITS.requests,
+  maxBodyBytes=LIMITS.defaultBodyBytes,maxNetworkMs=LIMITS.defaultNetworkMs}={}){
+  localOrigin(origin);
+  for(const [value,cap] of [[maxRequests,LIMITS.requests],[maxBodyBytes,LIMITS.totalBodyBytes],[maxNetworkMs,LIMITS.totalNetworkMs]]){
+    if(!Number.isSafeInteger(value)||value<1||value>cap)
+      throw error("FORMAT_INVALID","Invalid aggregate retrieval budget.");
+  }
+  let requests=0,bodyBytes=0,networkMs=0,busy=false,terminal=null;
+  return {
+    get requests(){return requests;},get remainingRequests(){return maxRequests-requests;},
+    get bodyBytes(){return bodyBytes;},get networkMs(){return networkMs;},
+    async get(base,path){
+      if(base!==origin)throw error("OFF_ORIGIN","Retrieval origin differs from gate.");
+      safePath(path);
+      if(busy)throw error("BROWSER_ERROR","Concurrent retrieval is not supported.");
+      if(terminal)throw error(terminal,"Aggregate retrieval budget exhausted.");
+      if(requests>=maxRequests)throw error("REQUEST_BUDGET","Document retrieval budget exhausted.");
+      const remainingBytes=maxBodyBytes-bodyBytes,remainingMs=maxNetworkMs-networkMs;
+      if(remainingBytes<=0)throw error("BODY_BUDGET","Aggregate HTML body budget exhausted.");
+      if(remainingMs<=0)throw error("NETWORK_TIME_BUDGET","Aggregate HTTP waiting budget exhausted.");
+      const maxBytes=Math.min(LIMITS.htmlBytes,remainingBytes);
+      // Minimum one timer millisecond; timers can be delayed by the event loop.
+      const timeoutMs=Math.max(1,Math.min(LIMITS.navigationMs,Math.ceil(remainingMs)));
+      busy=true;requests++;const started=performance.now();
+      try{
+        return await getOwnedDocument(origin,path,{maxBytes,timeoutMs,
+          onBodyChunk:bytes=>{bodyBytes=Math.min(maxBodyBytes,bodyBytes+bytes);}});
+      }catch(e){
+        if(e instanceof WaymarkError && e.code==="RESPONSE_TOO_LARGE" && (maxBytes<LIMITS.htmlBytes||bodyBytes>=maxBodyBytes))
+          {terminal="BODY_BUDGET";throw error(terminal,"Aggregate HTML body budget would be exceeded.");}
+        if(e instanceof WaymarkError && e.code==="TIMED_OUT" && remainingMs<=LIMITS.navigationMs)
+          {terminal="NETWORK_TIME_BUDGET";throw error(terminal,"Aggregate HTTP waiting budget exhausted.");}
+        throw e;
+      }finally{networkMs+=Math.max(0,performance.now()-started);busy=false;}
+    }
+  };
 }
