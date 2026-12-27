@@ -50,13 +50,13 @@ export async function createBrowserAdapter(origin,{maxRequests=LIMITS.requests}=
     }
     return {
       origin,get requests(){return requests;},
-      async visit(href){
+      async visit(href,expectedRedirects=null){
         safePath(href);
         if(busy)throw err("BROWSER_ERROR","Concurrent navigation is not supported.");
         if(unexpected)throw err(unexpected,"Unexpected browser behavior; stopped.");
         busy=true;
         try{
-          const observed=await retrieveOwnedPage(origin,href,boundedGet);
+          const observed=await retrieveOwnedPage(origin,href,boundedGet,{expectedRedirects});
           if(unexpected)throw err(unexpected,"Unexpected browser behavior; stopped.");
           const url=origin+observed.path;
           permit={url,body:observed.body,used:false};

@@ -1,13 +1,15 @@
 import {fileURLToPath} from "node:url";
 import {LIMITS,WaymarkError,localOrigin,safePath,validateGraph,validateRoute,findRoute,artifactJSON} from "./lib/model.mjs";
+import {auditRoute} from "./lib/audit.mjs";
 import {discover,replayRoute} from "./lib/engine.mjs";
 import {readArtifact,ensureNewOutput,writeArtifact} from "./lib/artifacts.mjs";
 import {createWorkspaceServer} from "./lib/workspace-server.mjs";
 
-const usage=`Waymark Navigator · local experiment v0.1
-  node cli.mjs discover --origin http://127.0.0.1:4180 --start / --owned-local --out map.json [--max-pages 16]
+const usage=`Waymark Navigator · local experiment v0.2
+  node cli.mjs discover --origin http://127.0.0.1:4180 --start / --owned-local --out map.json [--max-pages 16] [--max-requests 24]
   node cli.mjs plan --graph map.json --from / --to /guide --out guide.waymark
-  node cli.mjs replay --origin http://127.0.0.1:4180 --owned-local --route guide.waymark [--out replay.json]
+  node cli.mjs audit --graph updated.json --route guide.waymark --out audit.json
+  node cli.mjs replay --origin http://127.0.0.1:4180 --owned-local --route guide.waymark [--out replay.json] [--max-requests 24]
   node cli.mjs workspace [--port 4175]
 Only explicitly owned, read-only numeric-loopback HTTP fixtures. No external sites, auth, forms, downloads or CAPTCHA work.
 `;
@@ -51,18 +53,27 @@ export async function main(argv){
     if(!route)throw new WaymarkError("MISSING_LINK","No verified route in this graph.");
     await writeArtifact(o.out,route);process.stdout.write(artifactJSON(route));return 0;
   }
+  if(command==="audit"){
+    const o=parseArgs(args,["graph","route","out"]);
+    await ensureNewOutput(o.out,".json");
+    const result=auditRoute(await readArtifact(o.route),await readArtifact(o.graph));
+    await writeArtifact(o.out,result);
+    process.stdout.write(artifactJSON(result));
+    return result.status==="matched"?0:2;
+  }
   if(command==="discover"||command==="replay"){
-    const o=command==="discover"?parseArgs(args,["origin","start","out","owned-local"],["max-pages"],["owned-local"])
-      :parseArgs(args,["origin","route","owned-local"],["out"],["owned-local"]);
+    const o=command==="discover"?parseArgs(args,["origin","start","out","owned-local"],["max-pages","max-requests"],["owned-local"])
+      :parseArgs(args,["origin","route","owned-local"],["out","max-requests"],["owned-local"]);
     localOrigin(o.origin);
     if(command==="discover"){safePath(o.start);await ensureNewOutput(o.out,".json");}
     else if(o.out)await ensureNewOutput(o.out,".json");
     const route=command==="replay"?validateRoute(await readArtifact(o.route)):null;
     if(route&&route.origin!==o.origin)throw new WaymarkError("ORIGIN_BLOCKED","Route does not match explicitly declared origin.");
     const maxPages=parseIntRange(o["max-pages"],LIMITS.pages,1,LIMITS.pages);
+    const maxRequests=parseIntRange(o["max-requests"],LIMITS.requests,1,LIMITS.requests);
     // Do not load/start Chromium until arguments and artifacts pass checks.
     const {createBrowserAdapter}=await import("./lib/browser.mjs");
-    const adapter=await createBrowserAdapter(o.origin);
+    const adapter=await createBrowserAdapter(o.origin,{maxRequests});
     let result;
     try{
       result=command==="discover"?await discover(adapter,{origin:o.origin,start:o.start,maxPages}):await replayRoute(adapter,route);

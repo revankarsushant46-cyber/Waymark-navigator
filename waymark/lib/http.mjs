@@ -63,15 +63,24 @@ export function getOwnedDocument(origin,path,{timeoutMs=LIMITS.navigationMs,maxB
   });
 }
 
-export async function retrieveOwnedPage(origin,href,get,{maxRedirects=LIMITS.redirects}={}) {
+export async function retrieveOwnedPage(origin,href,get,{maxRedirects=LIMITS.redirects,expectedRedirects=null}={}) {
   localOrigin(origin);safePath(href);
+  if(expectedRedirects!==null && (!Array.isArray(expectedRedirects)||expectedRedirects.length>maxRedirects))
+    throw error("FORMAT_INVALID","Invalid expected redirect trace.");
+  expectedRedirects?.forEach(safePath);
   let path=href;const redirects=[];
   while(true){
     const result=await get(origin,path);
-    if (!("redirect" in result)) return {path,redirects,body:result.body};
+    if (!("redirect" in result)) {
+      if(expectedRedirects!==null && redirects.length!==expectedRedirects.length)
+        throw error("DESTINATION_CHANGED","Observed redirect sequence ended early.");
+      return {path,redirects,body:result.body};
+    }
     if(redirects.length>=maxRedirects)
       throw error("REDIRECT_BUDGET","Redirect hop budget exceeded.");
     const next=safePath(result.redirect);
+    if(expectedRedirects!==null && next!==expectedRedirects[redirects.length])
+      throw error("DESTINATION_CHANGED","Unexpected redirect; target was not requested.");
     if(new Set([href,...redirects]).has(next))
       throw error("REDIRECT_LOOP","Repeated redirect target.");
     redirects.push(next);path=next;
