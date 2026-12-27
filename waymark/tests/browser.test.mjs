@@ -123,8 +123,8 @@ test("real workspace import, graph selection, route export and small viewport",{
     assert.equal(await page.locator("#metric-cost").textContent(),"2");
     assert.equal(await page.locator("#metric-links").textContent(),(await page.locator("#edge-count").textContent()).split(" ")[0]);
     assert.equal(await page.locator("#metric-requests").textContent(),(await page.locator("#request-count").textContent()).split(" ")[0]);
-    await page.locator('.sidebar nav a[href="#saved"]').click();assert.equal(await page.locator('.sidebar nav a[href="#saved"]').getAttribute("aria-current"),"location");
-    await page.locator('.sidebar nav a[href="#overview"]').click();
+    await page.locator('.sidebar nav a[href="#saved"]').click();await page.locator('.sidebar nav a[href="#saved"][aria-current="location"]').waitFor();
+    await page.locator('.sidebar nav a[href="#overview"]').click();await page.locator('.sidebar nav a[href="#overview"][aria-current="location"]').waitFor();
     await page.locator("#trace").click();
     await page.getByText(/Search complete · 2 GET hops/).waitFor();
     assert.ok(await page.locator("#graph .settled").count()>1);
