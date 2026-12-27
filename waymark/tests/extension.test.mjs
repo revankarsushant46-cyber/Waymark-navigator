@@ -46,6 +46,19 @@ test("package and load actual MV3 extension; pure per-tab guard and bounded real
     const denied=await popup.evaluate(async origin=>chrome.runtime.sendMessage({type:"start-native",tabId:999999,request:{schema:"waymark.native",version:1,action:"capture",ownership:"owned-loopback",origin,start:"/"}}),origin);
     assert.equal(denied.code,"PERMISSION_REQUIRED");
     await popup.locator("#view-routes").click();assert.equal(await popup.locator("#save").isDisabled(),true);
+    const entry={id:"00000000-0000-4000-8000-000000000001",name:"Portable route",route:first.route};
+    const backup={schema:"waymark.route-library",version:1,items:[entry]};
+    popup.on("dialog",d=>d.accept());
+    await popup.locator("#backup-file").setInputFiles({name:"backup.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(backup))});
+    await popup.getByText("Portable route",{exact:true}).waitFor();
+    assert.equal(await popup.getByRole("button",{name:"Load",exact:true}).isDisabled(),true);
+    assert.equal(await popup.locator("#backup-export").isEnabled(),true);
+    const conflict={...backup,items:[{...entry,name:"Must not overwrite"}]};
+    await popup.locator("#backup-file").setInputFiles({name:"conflict.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(conflict))});
+    await popup.getByText(/Backup rejected/).waitFor();
+    assert.equal(await popup.getByText("Portable route",{exact:true}).count(),1);
+    const current=await worker.evaluate(()=>chrome.storage.local.get("waymark-local-routes-v1"));
+    assert.deepEqual(current["waymark-local-routes-v1"],[entry]);
     await popup.locator("#view-inspect").click();
     if(process.env.WAYMARK_SCREENSHOTS){await mkdir(process.env.WAYMARK_SCREENSHOTS,{recursive:true});await popup.setViewportSize({width:360,height:740});await popup.screenshot({path:path.join(process.env.WAYMARK_SCREENSHOTS,"extension-popup.png"),fullPage:true});}
     // Actual toolbar invocation requires a real user gesture; exercise extension

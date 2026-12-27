@@ -58,7 +58,7 @@ chrome.runtime.onMessage.addListener((message,sender,sendResponse)=>{
   if(message.type==="clear-native"&&validTab(message.tabId)){
     void cancelJob(message.tabId,true).then(()=>sendResponse(reply(true)),()=>sendResponse(reply(false,"RUNNER_UNAVAILABLE")));return true;
   }
-  if(message.type==="route-library"&&["save","remove"].includes(message.action)){
+  if(message.type==="route-library"&&["save","remove","merge"].includes(message.action)){
     const op=libraryQueue.then(async()=>{const before=validateLibrary((await chrome.storage.local.get(LIBRARY_KEY))[LIBRARY_KEY]??[]);
       const next=changeLibrary(before,message.action,message.item);await chrome.storage.local.set({[LIBRARY_KEY]:next});return reply(true);});
     libraryQueue=op.catch(()=>{});void op.then(sendResponse,()=>sendResponse(reply(false,"LIBRARY_LIMIT")));return true;

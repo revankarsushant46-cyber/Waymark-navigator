@@ -1,5 +1,6 @@
 import {validateRoute,safePath,WaymarkError} from "./model.mjs";
 export const LIBRARY_KEY="waymark-local-routes-v1";
+export const BACKUP_MAX_BYTES=260*1024;
 const bad=()=>{throw new WaymarkError("FORMAT_INVALID","Invalid local route library.");};
 export function validateLibrary(value){
   if(!Array.isArray(value)||value.length>8)bad();
@@ -16,6 +17,14 @@ export function changeLibrary(value,action,item){
   validateLibrary(value);let next;
   if(action==="save"){next=[...value,item];}
   else if(action==="remove"&&typeof item==="string"&&value.some(x=>x.id===item)){next=value.filter(x=>x.id!==item);}
+  else if(action==="merge"){const incoming=validateBackup(item);const map=new Map(value.map(x=>[x.id,x]));for(const row of incoming.items){const old=map.get(row.id);if(old&&JSON.stringify(old)!==JSON.stringify(row))bad();if(!old)map.set(row.id,row);}next=[...map.values()];}
   else bad();
   return validateLibrary(next);
 }
+
+/** Portable, explicit backup; imports are all-or-nothing and never overwrite an ID. */
+export function validateBackup(value){
+  if(!value||Object.keys(value).sort().join(",")!=="items,schema,version"||value.schema!=="waymark.route-library"||value.version!==1)bad();
+  validateLibrary(value.items);return value;
+}
+export function backupLibrary(items){return validateBackup({schema:"waymark.route-library",version:1,items});}
