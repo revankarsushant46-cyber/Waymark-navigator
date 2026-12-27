@@ -3,7 +3,7 @@
 ## Offline verification
 
 `python -m unittest discover -s tests -v` uses Python 3.12 and temporary
-SQLite databases, with real loopback HTTP requests.
+SQLite databases, with real loopback HTTP requests and the bounded local server.
 
 - Authenticated session issuance, account/site ownership, revocation and expiry.
 - Session digest and salted password storage; duplicate accounts and invalid credentials.
@@ -13,9 +13,16 @@ SQLite databases, with real loopback HTTP requests.
 - Strict bounded JSON payload, duplicate-key/invalid telemetry rejection.
 - Legacy schema migration: unverified old site owners remain inaccessible.
 - Calendar boundary aggregation, SVG, escaping, and deterministic score checks.
+- Bounded concurrent HTTP handling: incomplete-body isolation, connection saturation
+  and slot recovery (503 is best-effort on an overloaded connection).
+- SQLite WAL permits consistent read snapshots; locked writes return 503; failed
+  demo provisioning rolls back site + all inserted rows.
 - Demonstration traffic and actual collector events deliberately separated.
 
-The current implementation's standard-library HTTP server runs on 127.0.0.1.
+The current implementation's standard-library server runs on 127.0.0.1 with
+8 concurrent connections by default. It has per-socket inactivity timeouts, not
+absolute request deadlines or a distributed rate limiter. SQLite WAL remains a
+single-writer database; use a local filesystem with protected backups.
 It is not an internet-facing production server. No actual website browser
 integration, load test, deployed TLS configuration, or real bot classification
 validation is implied by these tests.

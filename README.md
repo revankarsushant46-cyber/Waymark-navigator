@@ -19,20 +19,21 @@ visualization. It is built entirely with Python's standard library and vanilla J
 
 > **Production-readiness milestone, not a production SaaS release.** Real deployment
 > still requires an audited TLS gateway, abuse controls, durable backups, retention,
-> operational monitoring and further security review. The development server binds
+> operational monitoring and further security review. The bounded development server binds
 > only to loopback. No external model, provider or customer data is required to test it.
 
 ## ✦ Features
 
 | Layer | Implemented |
 |:--|:--|
+| Local server | Bounded concurrent connections, body inactivity timeout and best-effort overload responses |
 | Account access | Server-side email/password signup/login; salted scrypt; revocable, time-limited sessions; private per-account site list |
 | Site separation | Live sites begin empty; separately labeled synthetic demo sites never accept collector events |
 | Collection | Exact registered HTTP(S) origin checks, JSON/body validation, bounded event fields, asynchronous browser delivery |
 | Analytics | Calendar-aligned 7/30-day metrics, SVG history chart and recent event feed |
 | Visitor grouping | Site-keyed HMAC pseudonyms rotate each UTC day; the application does not persist raw IP/User-Agent |
 | Scoring | Transparent Gaussian Naive Bayes calculation in log space, with hand-chosen parameters |
-| Persistence | SQLite schema migration, site/time indexes, owner-scoped lookups, transactional demo creation |
+| Persistence | SQLite WAL, consistent dashboard snapshots, indexed owner/site lookups and transactional demo creation |
 
 ## Architecture
 
@@ -127,7 +128,9 @@ python -m unittest discover -s tests -v
 Offline tests run against a temporary database and real loopback HTTP requests.
 They exercise account boundaries, revocation and expiration, authentication failures,
 cross-origin management rejection, live vs demo isolation, pseudonym scope, migration,
-invalid payloads, correct calendar aggregates, escaping and SVG generation.
+invalid payloads, correct calendar aggregates, escaping and SVG generation;
+  bounded connection saturation/recovery, SQLite write contention and atomic rollback,
+  and a concurrent-write dashboard snapshot check.
 
 - [CI workflow](.github/workflows/ci.yml)
 - [QA and deployment checklist](QA.md)
@@ -141,8 +144,10 @@ invalid payloads, correct calendar aggregates, escaping and SVG generation.
   cookie is used by the collector, and paths/UTM source can still be sensitive.
   Automatic deletion, privacy policy, consent obligations and data protection
   requirements must be addressed before use on real visitors.
-- **Not multi-node SaaS.** The standard-library single-process server is suited to
-  local use, not internet-facing traffic. There is no password reset, MFA, email
+- **Not multi-node SaaS.** The standard-library server is single-process with eight
+  concurrent connections by default. It rejects excess connections best-effort and
+  uses SQLite WAL for reader snapshots; sustained slow requests can still consume
+  all slots. It is suited to local use, not internet-facing traffic. There is no password reset, MFA, email
   verification, abuse rate limiting or SSO. Account site creation is capped
   at 50 sites with at most 3 demos; this is not a substitute for service-wide quotas.
 - **Legacy database.** Existing pre-auth sites remain in SQLite as `legacy` and
