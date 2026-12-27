@@ -4,7 +4,7 @@
 
 **Map the links. Plan the route. Verify every hop.**
 
-![Version](https://img.shields.io/badge/Experiment-v0.8-14685e)
+![Version](https://img.shields.io/badge/Experiment-v0.9-14685e)
 ![Node](https://img.shields.io/badge/Runtime-Node%2022%2B-354f52)
 ![Engine](https://img.shields.io/badge/Browser-Chromium-47655b)
 
@@ -18,7 +18,7 @@ route, export a portable `.waymark` file, and verify each hop in a fresh browser
 context. Compare a saved route against a new graph before deciding whether to
 replan it.
 
-> **Safe experimental scope:** v0.8 runs only on explicitly owned, read-only
+> **Safe experimental scope:** v0.9 runs only on explicitly owned, read-only
 > numeric-loopback HTTP fixtures. It is not a general-purpose web crawler, an
 > account automation agent or a deployed SaaS. No CAPTCHA bypass, external
 > websites, form submission, credential capture or arbitrary page scripting.
@@ -105,6 +105,11 @@ The current implementation uses Chromium. See the developer guide for the
 isolated adapter requirements and resource comparison methodology.
 
 ## Browser extension
+
+**[Download Waymark Navigator v0.9.0 (extension + local runner ZIP)](downloads/Waymark-Navigator-v0.9.0.zip)** · [SHA-256 checksum](downloads/Waymark-Navigator-v0.9.0.zip.sha256)
+
+Extract the archive, load its `waymark-extension` folder in Edge/Chrome Developer mode, and optionally follow the local runner setup guide in `waymark-runner/native/README.md`. This is a repository-hosted, reproducible archive (not an expiring CI artifact). No registry edits are performed by the download itself. See `waymark/release/package-release.mjs` to rebuild and verify the ZIP.
+
 
 The optional isolated native runner now connects the extension to a locally installed Chromium engine, for explicitly owned loopback fixtures only. Per-tab jobs, redacted capture evidence, route selection, document exclusions and local route library; no browser-profile sharing or remote crawling. Follow the [native setup](waymark/native/README.md) and [extension guide](waymark/extension/README.md).
 
