@@ -189,3 +189,17 @@ test("contingency costs equal exhaustive simple paths under independently modele
     }
   }
 });
+
+test("resource exhaustion produces bounded capture diagnostics and preflight replay stop",async()=>{
+  for(const code of ["BODY_BUDGET","NETWORK_TIME_BUDGET"]){
+    const a=adapter({"/":{links:["/docs"]},"/docs":{error:code}});
+    const g=await discover(a,{origin,start:"/"});
+    assert.equal(g.diagnostics.status,"bounded");assert.equal(g.diagnostics.reason,code);
+    const stopped=await discover(adapter({"/":{error:code}}),{origin,start:"/"});
+    assert.equal(stopped.diagnostics.status,"stopped");assert.equal(stopped.diagnostics.reason,code);
+  }
+  const route=findRoute(fixture(),"/","/guide"),a=adapter({"/":{links:["/docs"]}});
+  a.remainingRequests=route.cost;
+  const result=await replayRoute(a,route);
+  assert.equal(result.reason,"REQUEST_BUDGET");assert.equal(result.requests,0);
+});

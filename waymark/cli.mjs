@@ -6,8 +6,8 @@ import {discover,replayRoute} from "./lib/engine.mjs";
 import {readArtifact,ensureNewOutput,writeArtifact} from "./lib/artifacts.mjs";
 import {createWorkspaceServer} from "./lib/workspace-server.mjs";
 
-const usage=`Waymark Navigator · local experiment v0.4
-  node cli.mjs discover --origin http://127.0.0.1:4180 --start / --owned-local --out map.json [--max-pages 16] [--max-requests 24]
+const usage=`Waymark Navigator · local experiment v0.5
+  node cli.mjs discover --origin http://127.0.0.1:4180 --start / --owned-local --out map.json [--max-pages 16] [--max-requests 24] [--max-body-bytes 1048576] [--max-network-ms 10000]
   node cli.mjs plan --graph map.json --from / --to /guide --out guide.waymark [--avoid-path /docs]
   node cli.mjs contingency --graph map.json --from / --to /guide --out contingency.json
   node cli.mjs audit --graph updated.json --route guide.waymark --out audit.json
@@ -71,8 +71,8 @@ export async function main(argv){
     return result.status==="matched"?0:2;
   }
   if(command==="discover"||command==="replay"){
-    const o=command==="discover"?parseArgs(args,["origin","start","out","owned-local"],["max-pages","max-requests"],["owned-local"])
-      :parseArgs(args,["origin","route","owned-local"],["out","max-requests"],["owned-local"]);
+    const o=command==="discover"?parseArgs(args,["origin","start","out","owned-local"],["max-pages","max-requests","max-body-bytes","max-network-ms"],["owned-local"])
+      :parseArgs(args,["origin","route","owned-local"],["out","max-requests","max-body-bytes","max-network-ms"],["owned-local"]);
     localOrigin(o.origin);
     if(command==="discover"){safePath(o.start);await ensureNewOutput(o.out,".json");}
     else if(o.out)await ensureNewOutput(o.out,".json");
@@ -80,9 +80,16 @@ export async function main(argv){
     if(route&&route.origin!==o.origin)throw new WaymarkError("ORIGIN_BLOCKED","Route does not match explicitly declared origin.");
     const maxPages=parseIntRange(o["max-pages"],LIMITS.pages,1,LIMITS.pages);
     const maxRequests=parseIntRange(o["max-requests"],LIMITS.requests,1,LIMITS.requests);
+    const maxBodyBytes=parseIntRange(o["max-body-bytes"],LIMITS.defaultBodyBytes,1,LIMITS.totalBodyBytes);
+    const maxNetworkMs=parseIntRange(o["max-network-ms"],LIMITS.defaultNetworkMs,1,LIMITS.totalNetworkMs);
+    if(route&&route.cost+1>maxRequests){
+      const result={schema:"waymark.replay",version:1,status:"stopped",reason:"REQUEST_BUDGET",verifiedSteps:0,lastVerified:null,requests:0};
+      if(o.out)await writeArtifact(o.out,result);
+      process.stdout.write(artifactJSON(result));return 2;
+    }
     // Do not load/start Chromium until arguments and artifacts pass checks.
     const {createBrowserAdapter}=await import("./lib/browser.mjs");
-    const adapter=await createBrowserAdapter(o.origin,{maxRequests});
+    const adapter=await createBrowserAdapter(o.origin,{maxRequests,maxBodyBytes,maxNetworkMs});
     let result;
     try{
       result=command==="discover"?await discover(adapter,{origin:o.origin,start:o.start,maxPages}):await replayRoute(adapter,route);

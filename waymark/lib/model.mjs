@@ -1,7 +1,8 @@
 /** Browser-independent data model. No I/O or execution capability in route files. */
 export const LIMITS = Object.freeze({
   pages: 32, linksPerPage: 32, edges: 1024, redirects: 3, requests: 96,
-  htmlBytes: 1024 * 1024, artifactBytes: 2 * 1024 * 1024, routeSteps: 31,
+  htmlBytes: 1024 * 1024, totalBodyBytes: 96 * 1024 * 1024, defaultBodyBytes: 16 * 1024 * 1024,
+  totalNetworkMs: 480000, defaultNetworkMs: 30000, artifactBytes: 2 * 1024 * 1024, routeSteps: 31,
   pathLength: 256, navigationMs: 5000,
 });
 export class WaymarkError extends Error {
@@ -66,7 +67,7 @@ function array(value, max) {
     fail("FORMAT_INVALID", "Artifact array exceeds supported bounds.");
 }
 const STOP_CODES = new Set([
-  "NONE", "REQUEST_BUDGET", "PAGE_BUDGET", "LINK_BUDGET", "AUTH_REQUIRED", "CHALLENGE",
+  "NONE", "REQUEST_BUDGET", "BODY_BUDGET", "NETWORK_TIME_BUDGET", "PAGE_BUDGET", "LINK_BUDGET", "AUTH_REQUIRED", "CHALLENGE",
   "PROTECTED_PATH", "OFF_ORIGIN", "UNSAFE_LINK", "UNSAFE_PATH", "UNSOLICITED_NAVIGATION",
   "POPUP", "META_REFRESH", "REDIRECT_LOOP", "REDIRECT_BUDGET", "RATE_LIMITED",
   "HTTP_STATUS", "RESPONSE_TOO_LARGE", "NON_HTML", "NETWORK_ERROR", "TIMED_OUT",

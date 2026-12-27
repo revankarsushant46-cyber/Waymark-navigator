@@ -56,8 +56,8 @@ export async function discover(adapter,{origin,start,maxPages=LIMITS.pages}) {
   }
   function stop(error) {
     const code=errorCode(error);
-    status=code==="REQUEST_BUDGET" ? "bounded" : "stopped";
-    reason=code==="REQUEST_BUDGET" && nodes.length===0 ? "NETWORK_ERROR" : code;
+    status=["REQUEST_BUDGET","BODY_BUDGET","NETWORK_TIME_BUDGET"].includes(code) ? "bounded" : "stopped";
+    reason=code;
     if(nodes.length===0) status="stopped";
   }
   try {
@@ -99,6 +99,8 @@ export async function replayRoute(adapter, route) {
   let verifiedSteps=0,lastVerified=null,current;
   const outcome=(status,reason)=>({schema:"waymark.replay",version:1,status,reason,
     verifiedSteps,lastVerified,requests:adapter.requests});
+  if(Number.isSafeInteger(adapter.remainingRequests)&&adapter.remainingRequests<route.cost+1)
+    return outcome("stopped","REQUEST_BUDGET");
   try {
     current=validateObservation(await adapter.visit(route.start,[]),route.start);
     if(current.path!==route.start || current.redirects.length) return outcome("stopped","DESTINATION_CHANGED");

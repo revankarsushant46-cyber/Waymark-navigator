@@ -1,17 +1,15 @@
 /** Chromium adapter. Network retrieval is performed explicitly by http.mjs;
  * Chromium parses a fulfilled document in a fresh offline context. */
 import {LIMITS, WaymarkError, localOrigin, safePath, resolveLink} from "./model.mjs";
-import {getOwnedDocument,retrieveOwnedPage} from "./http.mjs";
+import {createOwnedRetrievalGate,retrieveOwnedPage} from "./http.mjs";
 
 const policy="default-src 'none'; script-src 'none'; style-src 'none'; img-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none';";
 const err=(code,message)=>new WaymarkError(code,message);
-export async function createBrowserAdapter(origin,{maxRequests=LIMITS.requests}={}){
-  localOrigin(origin);
-  if(!Number.isSafeInteger(maxRequests)||maxRequests<1||maxRequests>LIMITS.requests)
-    throw err("FORMAT_INVALID","Invalid document request budget.");
+export async function createBrowserAdapter(origin,options={}){
+  const gate=createOwnedRetrievalGate(origin,options);
   const {chromium}=await import("playwright");
   const browser=await chromium.launch({headless:true});
-  let context, page, requests=0, permit=null, unexpected=null, busy=false;
+  let context, page, permit=null, unexpected=null, busy=false;
   try{
     // Offline + intercept/fulfill only. Do not inherit browser cookies, storage,
     // auth, extensions, downloads or a caller's live browser session.
@@ -43,20 +41,15 @@ export async function createBrowserAdapter(origin,{maxRequests=LIMITS.requests}=
     });
     page.on("download",download=>{unexpected="UNSOLICITED_NAVIGATION";download.cancel().catch(()=>{});});
     page.on("dialog",dialog=>{unexpected="UNSOLICITED_NAVIGATION";dialog.dismiss().catch(()=>{});});
-    async function boundedGet(base,path){
-      if(requests>=maxRequests)throw err("REQUEST_BUDGET","Document retrieval budget exhausted.");
-      requests++;
-      return getOwnedDocument(base,path);
-    }
     return {
-      origin,get requests(){return requests;},
+      origin,get requests(){return gate.requests;},get remainingRequests(){return gate.remainingRequests;},
       async visit(href,expectedRedirects=null){
         safePath(href);
         if(busy)throw err("BROWSER_ERROR","Concurrent navigation is not supported.");
         if(unexpected)throw err(unexpected,"Unexpected browser behavior; stopped.");
         busy=true;
         try{
-          const observed=await retrieveOwnedPage(origin,href,boundedGet,{expectedRedirects});
+          const observed=await retrieveOwnedPage(origin,href,gate.get,{expectedRedirects});
           if(unexpected)throw err(unexpected,"Unexpected browser behavior; stopped.");
           const url=origin+observed.path;
           permit={url,body:observed.body,used:false};

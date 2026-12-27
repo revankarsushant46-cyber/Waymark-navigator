@@ -77,6 +77,12 @@ test("actual CLI discovers, plans and verifies a route from artifact files",{tim
     const replay=await run(["replay","--origin",origin,"--owned-local","--route","guide.waymark","--out","verified.json"]);
     assert.equal(replay.code,0,replay.stderr);assert.equal(JSON.parse(replay.stdout).status,"verified");
     const requests=state.events.length;
+    const tooFew=await run(["replay","--origin",origin,"--owned-local","--route","guide.waymark","--max-requests","2"]);
+    assert.equal(tooFew.code,2,tooFew.stderr);assert.equal(JSON.parse(tooFew.stdout).requests,0);assert.equal(state.events.length,requests);
+    const bodyLimit=await run(["discover","--origin",origin,"--start","/","--owned-local","--out","body-limit.json","--max-body-bytes","1"]);
+    assert.equal(bodyLimit.code,2,bodyLimit.stderr);assert.equal(JSON.parse(bodyLimit.stdout).diagnostics.reason,"BODY_BUDGET");
+    assert.equal(state.events.length,requests+1);
+    state.events.length=requests;
     const analysis=await run(["contingency","--graph","graph.json","--from","/","--to","/guide","--out","contingency.json"]);
     assert.equal(analysis.code,0,analysis.stderr);assert.equal(JSON.parse(analysis.stdout).cases.find(c=>c.path==="/docs").cost,3);
     const alternate=await run(["plan","--graph","graph.json","--from","/","--to","/guide","--avoid-path","/docs","--out","alternate.waymark"]);

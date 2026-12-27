@@ -4,7 +4,7 @@
 
 **Map the links. Plan the route. Verify every hop.**
 
-![Version](https://img.shields.io/badge/Experiment-v0.4-14685e)
+![Version](https://img.shields.io/badge/Experiment-v0.5-14685e)
 ![Node](https://img.shields.io/badge/Runtime-Node%2022%2B-354f52)
 ![Engine](https://img.shields.io/badge/Browser-Chromium-47655b)
 
@@ -18,7 +18,7 @@ route, export a portable `.waymark` file, and verify each hop in a fresh browser
 context. Compare a saved route against a new graph before deciding whether to
 replan it.
 
-> **Safe experimental scope:** v0.4 runs only on explicitly owned, read-only
+> **Safe experimental scope:** v0.5 runs only on explicitly owned, read-only
 > numeric-loopback HTTP fixtures. It is not a general-purpose web crawler, an
 > account automation agent or a deployed SaaS. No CAPTCHA bypass, external
 > websites, form submission, credential capture or arbitrary page scripting.
@@ -33,7 +33,7 @@ replan it.
 | Verified replay | Check current link, expected redirect chain and destination; stop before requesting unexpected redirect targets |
 | Offline drift audit | Compare route steps against fresh capture evidence, with changed / not-observed / matched results and optional candidate route |
 | Outage sensitivity | Recompute shortest alternatives for each baseline document target, including shared redirect dependencies |
-| Resource bounds | Configurable request limit, bounded pages, HTML bytes, redirects and deadlines |
+| Resource bounds | Configurable request limit, bounded pages, redirect hops, per-document HTML and aggregate body/HTTP wait budgets |
 
 ## Quick start
 
@@ -84,7 +84,7 @@ allowing browser egress. The adapter contract separates graph/replay algorithms
 from the browser implementation. All persisted routes use strict, versioned JSON.
 
 The default run is limited to 32 pages, 32 links per page, 96 document GETs
-(configurable lower), three redirects per navigation and 1 MiB HTML per document.
+(configurable lower), three redirects per navigation 1 MiB HTML per document, 16 MiB aggregate eligible HTML body work, and 30 seconds aggregate HTTP waiting by default (not total browser runtime or RAM).
 Barrier/path checks are heuristics, not a complete security sandbox. Owned
 fixtures must contain no sensitive or mutable actions.
 

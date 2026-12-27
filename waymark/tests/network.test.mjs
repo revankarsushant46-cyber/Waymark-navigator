@@ -4,7 +4,7 @@ import http from "node:http";
 import {mkdtemp,rm,writeFile,symlink} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import {getOwnedDocument,retrieveOwnedPage} from "../lib/http.mjs";
+import {getOwnedDocument,retrieveOwnedPage,createOwnedRetrievalGate} from "../lib/http.mjs";
 import {readArtifact,ensureNewOutput,writeArtifact} from "../lib/artifacts.mjs";
 import {createFixture,listen,close} from "../examples/fixture.mjs";
 test("real loopback GET: redirect scope, loop, auth, rate stop, bytes and deadline",async()=>{
@@ -43,4 +43,40 @@ test("route artifacts never overwrite, reject duplicate keys and symlink inputs"
       await assert.rejects(readArtifact(alias),e=>e.code==="FORMAT_INVALID");
     }
   }finally{await rm(tmp,{recursive:true,force:true});}
+});
+
+test("aggregate GET gate budgets body chunks and monotonic wait across multiple requests",async()=>{
+  const hits=[];const server=http.createServer((req,res)=>{
+    hits.push(req.url);
+    res.writeHead(200,{"Content-Type":"text/html"});
+    if(req.url==="/small"){res.end("0123456789");return;}
+    if(req.url==="/chunked"){res.write("x".repeat(16));res.end("y".repeat(16));return;}
+    if(req.url==="/invalid"){res.end(Buffer.from([255,255,255]));return;}
+    if(req.url==="/slow"){const t=setTimeout(()=>res.end("slow"),400);res.on("close",()=>clearTimeout(t));return;}
+    res.end("unexpected");
+  });
+  const origin=await listen(server);
+  try{
+    const gate=createOwnedRetrievalGate(origin,{maxBodyBytes:24});
+    assert.equal((await gate.get(origin,"/small")).body,"0123456789");
+    assert.equal(gate.bodyBytes,10);
+    await assert.rejects(gate.get(origin,"/invalid"),e=>e.code==="NON_HTML");
+    assert.equal(gate.bodyBytes,13);
+    await assert.rejects(gate.get(origin,"/chunked"),e=>e.code==="BODY_BUDGET");
+    assert.equal(gate.bodyBytes,24);
+    await assert.rejects(gate.get(origin,"/unexpected"),e=>e.code==="BODY_BUDGET");
+    assert.deepEqual(hits,["/small","/invalid","/chunked"]);
+    const time=createOwnedRetrievalGate(origin,{maxNetworkMs:100});
+    await assert.rejects(time.get(origin,"/slow"),e=>e.code==="NETWORK_TIME_BUDGET");
+    assert.ok(time.networkMs>=0);
+    await assert.rejects(time.get(origin,"/unexpected"),e=>e.code==="NETWORK_TIME_BUDGET");
+    assert.equal(hits.filter(path=>path==="/slow").length,1);
+    const req=createOwnedRetrievalGate(origin,{maxRequests:1});
+    await req.get(origin,"/small");assert.equal(req.remainingRequests,0);
+    await assert.rejects(req.get(origin,"/unexpected"),e=>e.code==="REQUEST_BUDGET");
+    await assert.rejects(req.get("http://127.0.0.1:4170","/small"),e=>e.code==="OFF_ORIGIN");
+    assert.equal(hits.includes("/unexpected"),false);
+    for(const opts of [{maxBodyBytes:0},{maxNetworkMs:Infinity},{maxRequests:97}])
+      assert.throws(()=>createOwnedRetrievalGate(origin,opts),e=>e.code==="FORMAT_INVALID");
+  }finally{await close(server);}
 });
