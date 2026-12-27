@@ -39,7 +39,9 @@ export function validateNativeResponse(result,request){
     if(payload.lastVerified!==null)safePath(payload.lastVerified);
     const expected=payload.verifiedSteps?request.route.steps[payload.verifiedSteps-1].to:request.route.start;
     if((payload.lastVerified!==null&&payload.lastVerified!==expected)||(payload.verifiedSteps>0&&payload.lastVerified===null))bad();
-    if(payload.status==="verified"&&(payload.lastVerified!==request.route.destination||payload.verifiedSteps!==request.route.steps.length))bad();
+    const minimum=payload.lastVerified===null?0:1+request.route.steps.slice(0,payload.verifiedSteps).reduce((sum,step)=>sum+step.cost,0);
+    if(payload.requests<minimum)bad();
+    if(payload.status==="verified"&&(payload.lastVerified!==request.route.destination||payload.verifiedSteps!==request.route.steps.length||payload.requests!==request.route.cost+1))bad();
   }
   return result;
 }

@@ -45,6 +45,8 @@ test("native host framing, installed origin, real isolated capture, verify, redi
     const route=findRoute(graph,"/","/guide"),verify={schema:"waymark.native",version:1,action:"verify",ownership:"owned-loopback",origin,route};
     const verified=validateNativeResponse(await exchange(config,verify),verify);
     assert.equal(verified.result.status,"verified");assert.equal(verified.result.requests,route.cost+1);
+    for(const requests of [0,route.cost,route.cost+2])assert.throws(()=>validateNativeResponse({...verified,result:{...verified.result,requests}},verify));
+    assert.throws(()=>validateNativeResponse({...verified,result:{...verified.result,status:"stopped",reason:"MISSING_LINK",requests:0}},verify));
     const alias={schema:"waymark.route",version:1,origin,start:"/",destination:"/guide",steps:[graph.edges.find(e=>e.href==="/old-guide")],cost:3};
     state.redirectTarget="/tutorial";state.events.length=0;
     const changedReq={...verify,route:alias};
@@ -54,7 +56,7 @@ test("native host framing, installed origin, real isolated capture, verify, redi
     assert.equal(cancelled.code,"RUNNER_CANCELLED");
     assert.equal(state.effects,0);assert.equal(trapHits,0);assert.ok(state.events.every(e=>e.method==="GET"&&!e.hasCookie&&!e.hasAuthorization));
     const bundle=path.join(temp,"runner");const pack=spawnSync(process.execPath,[fileURLToPath(new URL("../native/package.mjs",import.meta.url)),bundle]);
-    assert.equal(pack.status,0,pack.stderr.toString());assert.equal(JSON.parse(await readFile(path.join(bundle,"package.json"),"utf8")).version,"0.8.0");
+    assert.equal(pack.status,0,pack.stderr.toString());assert.equal(JSON.parse(await readFile(path.join(bundle,"package.json"),"utf8")).version,"0.9.0");
     assert.ok((await readFile(path.join(bundle,"native","install-windows.ps1"),"utf8")).includes("HKCU:"));
   }finally{await close(server);await close(trap);await rm(temp,{recursive:true,force:true});}
 });

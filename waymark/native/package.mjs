@@ -8,5 +8,5 @@ for(const sub of ["native","lib","examples"])await mkdir(resolve(dest,sub));
 for(const file of ["host.mjs","install-windows.ps1","README.md"])await copyFile(resolve(root,file),resolve(dest,"native",file));
 for(const file of ["model.mjs","http.mjs","browser.mjs","engine.mjs","native-protocol.mjs"])await copyFile(resolve(root,"../lib",file),resolve(dest,"lib",file));
 await copyFile(resolve(root,"../examples/fixture.mjs"),resolve(dest,"examples/fixture.mjs"));
-const pkg={name:"waymark-local-runner",version:"0.8.0",private:true,type:"module",engines:{node:">=22"},scripts:{demo:"node examples/fixture.mjs"},dependencies:{playwright:"1.62.1"}};
+const pkg={name:"waymark-local-runner",version:"0.9.0",private:true,type:"module",engines:{node:">=22"},scripts:{demo:"node examples/fixture.mjs"},dependencies:{playwright:"1.62.1"}};
 await writeFile(resolve(dest,"package.json"),JSON.stringify(pkg,null,2)+"\n");

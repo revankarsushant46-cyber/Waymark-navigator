@@ -13,7 +13,7 @@ test("package and load actual MV3 extension; pure per-tab guard and bounded real
   const dest=path.join(tmp,"extension"),script=fileURLToPath(new URL("../extension/package.mjs",import.meta.url));
   const packaged=spawnSync(process.execPath,[script,dest]);assert.equal(packaged.status,0,packaged.stderr.toString());
   const manifest=JSON.parse(await readFile(path.join(dest,"manifest.json"),"utf8"));
-  assert.deepEqual(manifest.permissions,["activeTab","scripting","storage"]);assert.equal(manifest.host_permissions,undefined);assert.equal(manifest.version,"0.8.0");assert.deepEqual(manifest.optional_permissions,["nativeMessaging"]);
+  assert.deepEqual(manifest.permissions,["activeTab","scripting","storage"]);assert.equal(manifest.host_permissions,undefined);assert.equal(manifest.version,"0.9.0");assert.deepEqual(manifest.optional_permissions,["nativeMessaging"]);
   for(const filename of Object.values(manifest.icons)){const icon=await readFile(path.join(dest,filename));assert.equal(icon.subarray(1,4).toString(),"PNG");}
   const {scopeOf,newSession,bindRoute,evaluateSession,armManual,inspectDocument,sessionKey}=await import(pathToFileURL(path.join(dest,"inspector.mjs")));
   const {server}=createFixture(),origin=await listen(server);
