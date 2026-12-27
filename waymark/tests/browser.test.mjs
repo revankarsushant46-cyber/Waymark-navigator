@@ -148,6 +148,7 @@ test("real workspace import, graph selection, route export and small viewport",{
     assert.equal(await page.locator("#graph .graph-node").count(),7);
     await page.getByText("Selected · recorded checks passed · 2 GET hops",{exact:true}).waitFor();
     await page.getByText("Observed alternate · 3 GET hops",{exact:true}).waitFor();
+    const desktopAllVisible=await page.evaluate(()=>{const view=document.querySelector("#map-scroll").getBoundingClientRect();return [...document.querySelectorAll("#graph .graph-node rect")].every(n=>{const b=n.getBoundingClientRect();return b.left>=view.left-1&&b.right<=view.right+1;});});assert.equal(desktopAllVisible,true);
     assert.ok(await page.locator(".blocked-evidence").count()>0);
     assert.ok(await page.locator(".unknown-evidence").count()>0);
     await page.locator(".flag-drawer summary").click();
@@ -205,9 +206,12 @@ test("real workspace import, graph selection, route export and small viewport",{
     await page.getByText("Matched against this capture only.",{exact:false}).waitFor();
     await page.locator("#nodes").getByRole("button",{name:"Set destination to /tutorial",exact:true}).click();
     const screenshotDir=process.env.WAYMARK_SCREENSHOTS;
+    const desktopFinalVisible=await page.evaluate(()=>{const view=document.querySelector("#map-scroll").getBoundingClientRect();return [...document.querySelectorAll("#graph .graph-node rect")].every(n=>n.getBoundingClientRect().right<=view.right+1);});assert.equal(desktopFinalVisible,true);
     if(screenshotDir){await mkdir(screenshotDir,{recursive:true});await page.screenshot({path:path.join(screenshotDir,"workspace-desktop.png")});}
     await page.setViewportSize({width:390,height:844});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+    await page.waitForFunction(()=>{const el=document.querySelector("#map-scroll");return el.scrollWidth>el.clientWidth;});
+    assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector("#map-scroll")).overflowX),"auto");
     assert.equal(await page.locator("#cost").textContent(),"3");
     if(screenshotDir)await page.screenshot({path:path.join(screenshotDir,"workspace-mobile.png"),fullPage:true});
   }finally{await context.close();await browser.close();await close(server);}
