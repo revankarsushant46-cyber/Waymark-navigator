@@ -1,4 +1,4 @@
-# Waymark Navigator extension v0.9
+# Waymark Navigator extension v0.9.1
 Extract the packaged extension. In Edge open edge://extensions; enable Developer mode; Load unpacked; choose the folder containing manifest.json. Chrome uses chrome://extensions. The extension starts with activeTab, scripting and storage only, no host permissions or background scanning. Optional nativeMessaging is requested only when you explicitly use the isolated runner. Open via toolbar in a tab to invoke it; click Inspect current tab. HTTPS returns only bounded eligible/cross-origin/excluded link counts and optional literal presence across bounded visible non-form text nodes. Only the origin is retained per-tab in session storage; no remote path, query, full page text, link labels or credential/form values. Literal query is ephemeral, not stored. It is not a website reputation or malware blocker. Owned numeric loopback routes can be imported after an explicit inspection of the matching origin; inspect the start, Prepare next step, click the indicated link yourself, inspect the next expected destination. Redirects are not verified by the extension and no navigation is triggered. Unexpected path/origin or possible auth/challenge stops the sequence. Tab sessions are independent and discarded when tab closes/browser restarts. For strict pre-request redirect verification use the owned-loopback CLI.
 
 ## New: optional isolated runner
@@ -9,3 +9,6 @@ In Routes, Back up library exports all saved local routes as version 1 JSON; Res
 
 ## Capture continuity
 Latest completed graph is retained separately from the current job; verifying a route or a failed/cancelled new capture no longer discards the last evidence. It remains tab-local and origin-gated, and clearing/closing that tab removes it. Verification evidence is tied to the exact route snapshot, not relabelled after route selection changes. Inspect again after navigation before starting a new capture.
+
+## Route evidence review
+Routes shows the selected route’s GET cost and compares each step against the latest matching isolated capture. Changed, matched and unobserved steps remain distinct; an incomplete capture does not establish live reachability. A fresh eligible observed alternative respects your exclusions and is adopted only when you explicitly select it. Export the local drift report as JSON. No script or network request is issued by this review.

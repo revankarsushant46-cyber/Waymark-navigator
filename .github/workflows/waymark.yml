@@ -36,14 +36,14 @@ jobs:
           WAYMARK_SCREENSHOTS: ${{ runner.temp }}/waymark-screenshots
       - name: Package reviewed unpacked extension
         run: |
-          node release/package-release.mjs "$RUNNER_TEMP/Waymark-Navigator-v0.9.0.zip"
-          cmp "$RUNNER_TEMP/Waymark-Navigator-v0.9.0.zip" ../downloads/Waymark-Navigator-v0.9.0.zip
-          (cd ../downloads && sha256sum -c Waymark-Navigator-v0.9.0.zip.sha256)
-          unzip -t "$RUNNER_TEMP/Waymark-Navigator-v0.9.0.zip"
+          node release/package-release.mjs "$RUNNER_TEMP/Waymark-Navigator-v0.9.1.zip"
+          cmp "$RUNNER_TEMP/Waymark-Navigator-v0.9.1.zip" ../downloads/Waymark-Navigator-v0.9.1.zip
+          (cd ../downloads && sha256sum -c Waymark-Navigator-v0.9.1.zip.sha256)
+          unzip -t "$RUNNER_TEMP/Waymark-Navigator-v0.9.1.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: Waymark-Navigator-v0.9.0
-          path: ${{ runner.temp }}/Waymark-Navigator-v0.9.0.zip
+          name: Waymark-Navigator-v0.9.1
+          path: ${{ runner.temp }}/Waymark-Navigator-v0.9.1.zip
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: success()
