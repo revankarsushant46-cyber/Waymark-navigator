@@ -1,0 +1,81 @@
+{
+  "schema": "waymark.graph",
+  "version": 1,
+  "origin": "http://127.0.0.1:4180",
+  "entry": "/",
+  "nodes": [
+    "/",
+    "/docs",
+    "/guide",
+    "/quick-start",
+    "/reference",
+    "/tutorial"
+  ],
+  "edges": [
+    {
+      "from": "/",
+      "href": "/docs",
+      "to": "/docs",
+      "redirects": [],
+      "cost": 1
+    },
+    {
+      "from": "/",
+      "href": "/old-guide",
+      "to": "/guide",
+      "redirects": [
+        "/moved-guide",
+        "/guide"
+      ],
+      "cost": 3
+    },
+    {
+      "from": "/docs",
+      "href": "/guide",
+      "to": "/guide",
+      "redirects": [],
+      "cost": 1
+    },
+    {
+      "from": "/docs",
+      "href": "/reference",
+      "to": "/reference",
+      "redirects": [],
+      "cost": 1
+    },
+    {
+      "from": "/guide",
+      "href": "/quick-start",
+      "to": "/quick-start",
+      "redirects": [],
+      "cost": 1
+    },
+    {
+      "from": "/guide",
+      "href": "/tutorial",
+      "to": "/tutorial",
+      "redirects": [],
+      "cost": 1
+    },
+    {
+      "from": "/tutorial",
+      "href": "/docs",
+      "to": "/docs",
+      "redirects": [],
+      "cost": 1
+    },
+    {
+      "from": "/reference",
+      "href": "/",
+      "to": "/",
+      "redirects": [],
+      "cost": 1
+    }
+  ],
+  "diagnostics": {
+    "status": "complete",
+    "reason": "NONE",
+    "requests": 8,
+    "skipped": 2
+  }
+}

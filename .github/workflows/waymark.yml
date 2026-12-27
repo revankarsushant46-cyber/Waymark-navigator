@@ -1,0 +1,42 @@
+name: Waymark Navigator checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: waymark
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm run test:core
+  chromium:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: waymark
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+      - run: npx --no-install playwright install --with-deps chromium
+      - run: node --test tests/browser.test.mjs
+        env:
+          WAYMARK_SCREENSHOTS: ${{ runner.temp }}/waymark-screenshots
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: waymark-illustrative-workspace
+          path: ${{ runner.temp }}/waymark-screenshots
+          if-no-files-found: error

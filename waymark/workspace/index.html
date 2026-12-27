@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Waymark · Route workspace</title><link rel="stylesheet" href="/workspace/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/" aria-label="Waymark workspace">
+    <svg aria-hidden="true" viewBox="0 0 40 40" width="36" height="36"><rect x="1" y="1" width="38" height="38" rx="11" fill="#155f56"/><path d="M9 26 16 15 23 24 31 11M25 11h6v6" fill="none" stroke="#e3f5ec" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9" cy="26" r="2" fill="#e3f5ec"/></svg>
+    <span>Waymark <small>Navigator</small></span>
+  </a>
+  <div class="top-actions"><span class="local"><i></i> Local workspace</span>
+  <button id="example" class="minor">Example graph</button>
+  <button id="import" class="primary">Import graph</button>
+  <input type="file" id="file" accept="application/json,.json" hidden></div>
+</header>
+<main>
+  <section class="overview">
+    <div><h1>Route workspace</h1><p>Explore verified read-only link paths. Choose endpoints, inspect evidence, and export a replayable route.</p></div>
+    <div class="source"><span id="source">Loading example</span><code id="origin">—</code></div>
+  </section>
+  <p class="notice" id="status" role="status">Reading graph…</p>
+  <div class="layout">
+    <aside class="rail pane">
+      <h2>Verified pages <span class="tag" id="page-count">0</span></h2>
+      <label class="sr-only" for="filter">Filter page paths</label>
+      <input id="filter" type="search" placeholder="Filter paths…" autocomplete="off">
+      <div class="segmented" role="group" aria-label="Choose endpoint role">
+        <button id="set-start" aria-pressed="true">Set start</button>
+        <button id="set-goal" aria-pressed="false">Set destination</button>
+      </div>
+      <div id="nodes" class="node-list" aria-label="Select a page"></div>
+      <p class="rail-note">Only verified graph nodes appear here. Select a node with the current endpoint role.</p>
+    </aside>
+    <section class="map pane">
+      <header class="panel-head"><div><h2>Navigation graph</h2><p>Arrows show observed link direction.</p></div><div class="map-count"><span id="edge-count">0 edges</span><span id="request-count">0 GETs</span></div></header>
+      <div id="map-scroll" class="canvas"><svg id="graph" aria-label="Directed graph of verified pages" role="img"></svg></div>
+      <div class="legend"><span><i class="line selected"></i> Planned route</span><span><i class="line"></i> Other verified edge</span><span><i class="dot"></i> Verified page</span></div>
+    </section>
+    <aside class="inspector pane">
+      <h2>Route plan</h2>
+      <div class="endpoints"><div><span>START</span><code id="start">—</code></div><div><span>DESTINATION</span><code id="destination">—</code></div></div>
+      <div class="route-summary"><span>GET hop cost</span><strong id="cost">—</strong><small id="route-caption">Cost counts document requests, not latency.</small></div>
+      <ol id="steps" class="steps" aria-label="Route steps"></ol>
+      <button class="primary export" id="export" disabled>Export .waymark</button>
+      <p class="hint">Export contains versioned paths and redirect evidence only. Run CLI replay against the same explicitly owned loopback origin.</p>
+    </aside>
+  </div>
+  <footer class="footer"><span>v0.1 · numeric-loopback owned fixtures only</span><span>No crawling or credentials inside this workspace.</span></footer>
+</main>
+<script type="module" src="/workspace/app.mjs"></script>
+</body></html>

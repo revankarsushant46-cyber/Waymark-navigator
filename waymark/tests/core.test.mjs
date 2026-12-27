@@ -1,0 +1,102 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {LIMITS,WaymarkError,localOrigin,safePath,resolveLink,validateGraph,validateRoute,findRoute,parseArtifact,artifactJSON} from "../lib/model.mjs";
+import {discover,replayRoute} from "../lib/engine.mjs";
+const origin="http://127.0.0.1:4180";
+const e=(from,href,to,redirects=[])=>({from,href,to,redirects,cost:1+redirects.length});
+const graph=(nodes,edges,entry="/")=>({schema:"waymark.graph",version:1,origin,entry,nodes,edges,
+ diagnostics:{status:"complete",reason:"NONE",requests:0,skipped:0}});
+const fixture=()=>graph(["/","/docs","/guide","/other"],[
+  e("/","/archived","/guide",["/moved","/guide"]),e("/","/docs","/docs"),
+  e("/docs","/guide","/guide"),e("/guide","/","/"),e("/","/other","/other"),e("/other","/guide","/guide")]);
+test("strict numeric loopback and public path grammar",()=>{
+  assert.equal(localOrigin(origin),origin);
+  for(const candidate of ["https://example.org","http://localhost:4180","http://127.0.0.2:4180","http://127.0.0.1:80","http://127.0.0.1:65536","http://127.0.0.1:04180","http://127.0.0.1:4180/","http://u@127.0.0.1:4180","http://127.0.0.1:4180?x=1"])
+    assert.throws(()=>localOrigin(candidate));
+  for(const candidate of ["/login","/settings","/checkout","/a/../b","//bad","/a?secret=1","/a#fragment","/a%2f","/abc\\def","/password.txt"])
+    assert.throws(()=>safePath(candidate));
+  assert.equal(resolveLink(origin,"/docs/chapter","index.html"),"/docs/index.html");
+  assert.equal(resolveLink(origin,"/",origin+"/guide"),"/guide");
+  for(const raw of ["https://example.org","//example.org/a","../guide","/a?query=1","/a#x","javascript:alert(1)","/a%2fb","http://127.0.0.1:4181/a","/login"])
+    assert.throws(()=>resolveLink(origin,"/",raw));
+});
+test("strict v1 schema, duplicate JSON keys, and bounded artifacts",()=>{
+  const g=fixture();
+  assert.deepEqual(validateGraph(parseArtifact(artifactJSON(g))),g);
+  assert.throws(()=>validateGraph({...g,script:"alert(1)"}));
+  assert.throws(()=>validateGraph({...g,nodes:[...g.nodes,"/"]}));
+  assert.throws(()=>validateGraph({...g,edges:[...g.edges,g.edges[0]]}));
+  assert.throws(()=>validateGraph({...g,edges:[e("/","/nonexistent","/nonexistent")]}));
+  assert.throws(()=>validateGraph({...g,edges:[{...g.edges[0],cost:0}]}));
+  assert.throws(()=>validateGraph({...g,edges:[e("/","/docs","/docs",["/docs"])]}));
+  assert.throws(()=>parseArtifact('{"x":1,"\\u0078":2}'));
+  assert.throws(()=>parseArtifact('{"nested":{"x":1,"x":2}}'));
+  assert.throws(()=>parseArtifact("[".repeat(20)+"0"+"]".repeat(20)));
+  assert.throws(()=>parseArtifact(" ".repeat(LIMITS.artifactBytes+1)));
+});
+test("Dijkstra selects lower HTTP-hop cost and deterministic lexical ties",()=>{
+  const g=fixture(),r=findRoute(g,"/","/guide");
+  assert.equal(r.cost,2);assert.deepEqual(r.steps.map(s=>s.href),["/docs","/guide"]);
+  assert.deepEqual(findRoute({...g,edges:[...g.edges].reverse()},"/","/guide"),r);
+  assert.equal(findRoute(g,"/","/").cost,0);
+  assert.equal(findRoute(graph(["/","/guide"],[]),"/","/guide"),null);
+  assert.throws(()=>findRoute(g,"/","/unknown"));
+  assert.deepEqual(validateRoute(parseArtifact(artifactJSON(r))),r);
+  assert.throws(()=>validateRoute({...r,command:"curl"}));
+  assert.throws(()=>validateRoute({...r,cost:3}));
+  assert.throws(()=>validateRoute({...r,steps:r.steps.slice(1)}));
+  assert.throws(()=>validateRoute({...r,steps:[e("/","/docs","/docs"),e("/docs","/","/")],destination:"/",cost:2}));
+});
+test("seeded graph shortest costs vs exhaustive independent simple paths",()=>{
+  let seed=193;
+  const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/2**32);
+  for(let iteration=0;iteration<80;iteration++){
+    const nodes=["/","/a","/b","/c","/d","/e"],edges=[];
+    for(const from of nodes)for(const to of nodes)if(from!==to&&rnd()<.3){
+      const n=Math.floor(rnd()*3), href=n?"/r"+edges.length:to;
+      const redirects=n===0?[]:n===1?[to]:["/r"+edges.length+"m",to];
+      edges.push(e(from,href,to,redirects));
+    }
+    const g=graph(nodes,edges);
+    function brute(from,goal,seen){
+      if(from===goal)return 0;
+      let result=Infinity;
+      for(const edge of edges)if(edge.from===from&&!seen.has(edge.to))
+        result=Math.min(result,edge.cost+brute(edge.to,goal,new Set([...seen,edge.to])));
+      return result;
+    }
+    for(const from of nodes)for(const to of nodes){
+      const expected=brute(from,to,new Set([from]));
+      const r=findRoute(g,from,to);
+      assert.equal(r?.cost??Infinity,expected);
+    }
+  }
+});
+function adapter(pages){
+  let requests=0;return {origin,get requests(){return requests;},async visit(href){
+    requests++;const o=pages[href];if(!o)throw new WaymarkError("HTTP_STATUS","Missing");
+    if(o.error)throw new WaymarkError(o.error,"Stopped");
+    return {path:o.path??href,redirects:o.redirects??[],links:o.links??[],skipped:0,truncated:false};
+  }};
+}
+test("discovery deduplicates loops/aliases and bounds pages",async()=>{
+  const pages={"/":{links:["/old","/docs","/docs"]},"/old":{path:"/docs",redirects:["/docs"],links:["/"]},"/docs":{links:["/"]}};
+  const a=adapter(pages),g=await discover(a,{origin,start:"/"});
+  assert.deepEqual(g.nodes,["/","/docs"]);assert.equal(g.edges.length,3);assert.equal(a.requests,3);
+  const bounded=await discover(adapter(pages),{origin,start:"/",maxPages:1});
+  assert.equal(bounded.diagnostics.status,"bounded");assert.equal(bounded.diagnostics.reason,"PAGE_BUDGET");
+});
+test("auth/challenge stops discovery safely and missing replay link stops before a visit",async()=>{
+  const a=adapter({"/":{links:["/barrier","/docs"]},"/barrier":{error:"CHALLENGE"},"/docs":{}});
+  const found=await discover(a,{origin,start:"/"});
+  assert.equal(found.diagnostics.status,"stopped");assert.equal(found.diagnostics.reason,"CHALLENGE");assert.equal(a.requests,2);
+  const r=findRoute(fixture(),"/","/guide");
+  const b=adapter({"/":{links:["/docs"]},"/docs":{links:[]},"/guide":{}});
+  const result=await replayRoute(b,r);
+  assert.equal(result.status,"stopped");assert.equal(result.reason,"MISSING_LINK");assert.equal(result.lastVerified,"/docs");assert.equal(b.requests,2);
+  const c=adapter({"/":{links:["/docs"]},"/docs":{path:"/other",redirects:["/other"]}});
+  const changed=await replayRoute(c,r);
+  assert.equal(changed.reason,"DESTINATION_CHANGED");assert.equal(changed.verifiedSteps,0);
+  const good=adapter({"/":{links:["/docs"]},"/docs":{links:["/guide"]},"/guide":{}});
+  assert.equal((await replayRoute(good,r)).status,"verified");
+});
