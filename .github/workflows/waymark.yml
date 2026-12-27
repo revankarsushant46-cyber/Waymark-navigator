@@ -34,6 +34,17 @@ jobs:
       - run: node --test tests/browser.test.mjs tests/extension.test.mjs
         env:
           WAYMARK_SCREENSHOTS: ${{ runner.temp }}/waymark-screenshots
+      - name: Package reviewed unpacked extension
+        run: |
+          node extension/package.mjs "$RUNNER_TEMP/waymark-extension"
+          cd "$RUNNER_TEMP"
+          zip -qr Waymark-Navigator-v0.6.zip waymark-extension
+          unzip -t Waymark-Navigator-v0.6.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Waymark-Navigator-v0.6
+          path: ${{ runner.temp }}/Waymark-Navigator-v0.6.zip
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: success()
         with:

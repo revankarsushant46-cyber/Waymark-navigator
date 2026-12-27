@@ -1,7 +1,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import {mkdtemp,rm,readFile} from "node:fs/promises";
+import {mkdtemp,rm,readFile,mkdir} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {spawnSync} from "node:child_process";
@@ -39,12 +39,12 @@ test("package and load actual MV3 extension; pure per-tab guard and bounded real
     const popup=await context.newPage();await popup.goto("chrome-extension://"+id+"/popup.html");
     await popup.getByRole("heading",{name:"Waymark."}).waitFor();
     assert.equal(await popup.locator("#arm").isDisabled(),true);
+    if(process.env.WAYMARK_SCREENSHOTS){await mkdir(process.env.WAYMARK_SCREENSHOTS,{recursive:true});await popup.setViewportSize({width:360,height:740});await popup.screenshot({path:path.join(process.env.WAYMARK_SCREENSHOTS,"extension-popup.png"),fullPage:true});}
     // Actual toolbar invocation requires a real user gesture; exercise extension
     // package loading, worker and popup here, and run the exact DOM function in
     // a real local page. Never grant all-host permissions to make automation pass.
     const tabs=await worker.evaluate(async()=>{const one=await chrome.tabs.create({url:"about:blank"}),two=await chrome.tabs.create({url:"about:blank"});await chrome.storage.session.set({["waymark-tab:"+one.id]:{origin:"one"},["waymark-tab:"+two.id]:{origin:"two"}});await chrome.tabs.remove(one.id);return [one.id,two.id];});
-    await new Promise(r=>setTimeout(r,200));
-    const values=await worker.evaluate(async ids=>chrome.storage.session.get(ids.map(id=>"waymark-tab:"+id)),tabs);
+    const values=await worker.evaluate(async ids=>{let v;for(let i=0;i<30;i++){v=await chrome.storage.session.get(ids.map(id=>"waymark-tab:"+id));if(!v["waymark-tab:"+ids[0]])break;await new Promise(r=>setTimeout(r,50));}return v;},tabs);
     assert.equal(values["waymark-tab:"+tabs[0]],undefined);assert.equal(values["waymark-tab:"+tabs[1]].origin,"two");
   }finally{await context.close();await close(server);await rm(tmp,{recursive:true,force:true});}
 });
