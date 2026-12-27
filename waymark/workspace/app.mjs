@@ -81,10 +81,12 @@ function renderMap(){
     nodes.forEach((node,i)=>coords.set(node,{x:P+col*DX,y:top+i*DY}));
   }
   const defs=S("defs");
-  for(const [id,fill]of [["arrow","#77717c"],["route-arrow","#ed87ad"]]){
+  for(const [id,fill]of [["arrow","#743349"],["route-arrow","#f44260"]]){
     const m=S("marker",{id,markerWidth:8,markerHeight:8,refX:6,refY:3,orient:"auto",markerUnits:"strokeWidth"});
     m.append(S("path",{d:"M0 0 L6 3 L0 6 Z",fill}));defs.append(m);
   }
+  const signal=S("linearGradient",{id:"route-signal",gradientUnits:"userSpaceOnUse",x1:0,y1:0,x2:width,y2:height});
+  signal.append(S("stop",{offset:"0%","stop-color":"#e5338a"}),S("stop",{offset:"100%","stop-color":"#f44454"}));defs.append(signal);
   svg.append(defs);
   const chosen=new Set(route?.steps.map(e=>e.from+"\n"+e.href)||[]);
   const drawEdge=(edge)=>{
@@ -99,7 +101,7 @@ function renderMap(){
       const bend=Math.max(a.x,b.x)+W+29;
       d="M"+x1+" "+y1+" C"+bend+" "+y1+" "+bend+" "+(y2-37)+" "+(b.x+W/2)+" "+b.y;
     }
-    const shape=S("path",{d,fill:"none",stroke:selected?"#ed87ad":"#5f5b63","stroke-width":selected?3:1.35,
+    const shape=S("path",{d,fill:"none",stroke:selected?"url(#route-signal)":"#623047","stroke-width":selected?3:1.35,
       "stroke-linecap":"round","marker-end":"url(#"+(selected?"route-arrow":"arrow")+")"});
     shape.setAttribute("data-link",edge.from+"|"+edge.href);
     const title=S("title");title.textContent=edge.from+" → "+edge.href+" → "+edge.to+" ("+edge.cost+" GET hops)";shape.append(title);
@@ -112,11 +114,11 @@ function renderMap(){
     const endpoint=path===start||path===destination,selected=routeNodes.has(path);
     const g=S("g",{tabindex:0,role:"button","aria-label":"Set "+role+" to "+path});
     g.classList.add("graph-node");g.setAttribute("data-path",path);
-    g.append(S("rect",{x,y,width:W,height:H,rx:9,fill:endpoint?"#4a2436":selected?"#312333":"#1c1d21",
-      stroke:endpoint?"#ed87ad":selected?"#a66387":"#57515c","stroke-width":endpoint?2:1}));
-    const label=S("text",{x:x+11,y:y+21,fill:"#f2eef2","font-size":12,"font-weight":endpoint?650:500,"font-family":"ui-monospace, Consolas, monospace"});
+    g.append(S("rect",{x,y,width:W,height:H,rx:9,fill:endpoint?"#321024":selected?"#210c18":"#0c060c",
+      stroke:endpoint?"#ee538e":selected?"#a93964":"#57233d","stroke-width":endpoint?2:1}));
+    const label=S("text",{x:x+11,y:y+21,fill:"#fff4f8","font-size":12,"font-weight":endpoint?650:500,"font-family":"ui-monospace, Consolas, monospace"});
     label.textContent=path.length>19?path.slice(0,17)+"…":path;g.append(label);
-    const info=S("text",{x:x+11,y:y+36,fill:"#c6bac7","font-size":10});
+    const info=S("text",{x:x+11,y:y+36,fill:"#e2b5c7","font-size":10});
     info.textContent=path===start&&path===destination?"Start / destination":path===start?"Start":path===destination?"Destination":"Verified page";g.append(info);
     const title=S("title");title.textContent=path;g.append(title);
     g.addEventListener("click",()=>choose(path));g.addEventListener("keydown",event=>{

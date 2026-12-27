@@ -13,7 +13,8 @@ test("package and load actual MV3 extension; pure per-tab guard and bounded real
   const dest=path.join(tmp,"extension"),script=fileURLToPath(new URL("../extension/package.mjs",import.meta.url));
   const packaged=spawnSync(process.execPath,[script,dest]);assert.equal(packaged.status,0,packaged.stderr.toString());
   const manifest=JSON.parse(await readFile(path.join(dest,"manifest.json"),"utf8"));
-  assert.deepEqual(manifest.permissions,["activeTab","scripting","storage"]);assert.equal(manifest.host_permissions,undefined);
+  assert.deepEqual(manifest.permissions,["activeTab","scripting","storage"]);assert.equal(manifest.host_permissions,undefined);assert.equal(manifest.version,"0.6.1");
+  for(const filename of Object.values(manifest.icons)){const icon=await readFile(path.join(dest,filename));assert.equal(icon.subarray(1,4).toString(),"PNG");}
   const {scopeOf,newSession,bindRoute,evaluateSession,armManual,inspectDocument,sessionKey}=await import(pathToFileURL(path.join(dest,"inspector.mjs")));
   const {server}=createFixture(),origin=await listen(server);
   const local=scopeOf(origin+"/"),remote=scopeOf("https://example.test/private?token=synthetic");
@@ -38,6 +39,8 @@ test("package and load actual MV3 extension; pure per-tab guard and bounded real
     assert.deepEqual(counts.links,[]);assert.ok(counts.same>0);
     const popup=await context.newPage();await popup.goto("chrome-extension://"+id+"/popup.html");
     await popup.getByRole("heading",{name:"Waymark."}).waitFor();
+    const brand=await popup.evaluate(async()=>{const faces=[...await document.fonts.load('700 28px "DM Sans"'),...await document.fonts.load('400 16px "DM Sans"')];const logo=document.querySelector(".waymark-mark");await logo.decode();return {fonts:faces.map(f=>[f.family,f.status]),logo:logo.naturalWidth,bg:getComputedStyle(document.body).backgroundColor,gradient:getComputedStyle(document.querySelector(".primary")).backgroundImage};});
+    assert.ok(brand.fonts.length>=2&&brand.fonts.every(f=>f[0].includes("DM Sans")&&f[1]==="loaded"));assert.ok(brand.logo>0);assert.equal(brand.bg,"rgb(6, 4, 6)");assert.match(brand.gradient,/linear-gradient/);
     assert.equal(await popup.locator("#arm").isDisabled(),true);
     if(process.env.WAYMARK_SCREENSHOTS){await mkdir(process.env.WAYMARK_SCREENSHOTS,{recursive:true});await popup.setViewportSize({width:360,height:740});await popup.screenshot({path:path.join(process.env.WAYMARK_SCREENSHOTS,"extension-popup.png"),fullPage:true});}
     // Actual toolbar invocation requires a real user gesture; exercise extension

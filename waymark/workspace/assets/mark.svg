@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 64 64" role="img" aria-label="Waymark waypoint W">
+  <defs><linearGradient id="route" x1="8" y1="20" x2="56" y2="44" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#d72d83"/><stop offset=".55" stop-color="#f24674"/><stop offset="1" stop-color="#ed334b"/></linearGradient><linearGradient id="edge" x1="0" y1="0" x2="0" y2="64" gradientUnits="userSpaceOnUse"><stop stop-color="#3d152b"/><stop offset="1" stop-color="#170910"/></linearGradient></defs>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="#080508" stroke="url(#edge)" stroke-width="1.4"/>
+  <path d="M10 21 19.5 44 31.5 23 42.8 44 54 16" fill="none" stroke="url(#route)" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="10" cy="21" r="4" fill="#080508" stroke="#d72d83" stroke-width="2.3"/>
+  <circle cx="54" cy="16" r="4.8" fill="#ed334b" stroke="#ffb3bf" stroke-width="1.6"/>
+  <path d="M51.5 16 53.5 18 57 13.8" fill="none" stroke="#fff0f4" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
