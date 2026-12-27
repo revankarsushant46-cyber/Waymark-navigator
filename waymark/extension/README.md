@@ -6,3 +6,6 @@ The combined ZIP contains a separate `waymark-runner` folder. Read its `native/R
 
 ## Portable saved routes
 In Routes, Back up library exports all saved local routes as version 1 JSON; Restore backup merges explicitly after confirmation. Existing entries are never overwritten; conflicts, malformed documents and over-capacity imports leave the entire library unchanged. Load is enabled only on the matching bound local origin. This enables explicit device migration without cloud syncing any browsing data.
+
+## Capture continuity
+Latest completed graph is retained separately from the current job; verifying a route or a failed/cancelled new capture no longer discards the last evidence. It remains tab-local and origin-gated, and clearing/closing that tab removes it. Verification evidence is tied to the exact route snapshot, not relabelled after route selection changes. Inspect again after navigation before starting a new capture.
