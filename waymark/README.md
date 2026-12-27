@@ -192,6 +192,15 @@ common origin/size/deadline gate; no live outbound browser network, scripts,
 forms, credential surfaces, or challenge/evasion behavior. An unverified
 adapter protocol is not claimed compatible.
 
+Upstream [security guidance](https://github.com/context-dot-dev/blood-browser/blob/main/SECURITY.md)
+explicitly says its worker processes are **not security sandboxes** and control ports
+can make requests to any address they can reach. Its [support matrix](https://github.com/context-dot-dev/blood-browser/blob/main/docs/SUPPORT.md)
+still describes pre-alpha security/TLS and DevTools coverage gaps. The documented
+HTTP HTML API accepts a URL and processes its page JavaScript; we have no verified
+upstream contract guaranteeing offline, pre-retrieved HTML parsing plus disabled
+scripts/no egress. Simply connecting the CDP or HTTP endpoint would not prove Waymark's
+scope invariants. Do not use an unpinned binary or an environment containing secrets.
+
 For a future resource experiment, run repeat trials on an isolated environment
 with pinned versions, fixed site graph/route, cold and warm starts separated,
 whole process-tree peak memory and elapsed time measured by a trustworthy
