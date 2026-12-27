@@ -26,15 +26,24 @@ export async function discover(adapter,{origin,start,maxPages=LIMITS.pages}) {
   localOrigin(origin); safePath(start); ensureAdapter(adapter, origin);
   if (!Number.isSafeInteger(maxPages) || maxPages<1 || maxPages>LIMITS.pages)
     throw new WaymarkError("FORMAT_INVALID","Invalid page budget.");
-  const nodes=[], edges=[], visited=new Map(), cache=new Map(), queue=[];
+  const nodes=[], edges=[], visited=new Map(), cache=new Map(), failed=new Map(), queue=[];
   let status="complete",reason="NONE",skipped=0, entry=start;
   async function visit(href) {
     if (cache.has(href)) return cache.get(href);
-    const observation=validateObservation(await adapter.visit(href),href);
+    if (failed.has(href)) throw failed.get(href);
+    let observation;
+    try { observation=validateObservation(await adapter.visit(href),href); }
+    catch(error) {
+      if(recoverableDiscovery.has(errorCode(error))) failed.set(href,error);
+      throw error;
+    }
+    // A direct canonical GET must be observed as such, not inferred from an alias.
+    // Refuse to merge contradictory observed link snapshots into one graph node.
+    const previous=visited.get(observation.path);
+    if(previous && (previous.truncated!==observation.truncated ||
+       JSON.stringify([...new Set(previous.links)].sort())!==JSON.stringify([...new Set(observation.links)].sort())))
+      throw new WaymarkError("DESTINATION_CHANGED","A verified page changed during discovery.");
     cache.set(href,observation);
-    // A verified canonical page itself may subsequently be linked without a redirect.
-    if (!cache.has(observation.path))
-      cache.set(observation.path,{...observation,redirects:[]});
     return observation;
   }
   function markVisited(observation) {
@@ -60,7 +69,7 @@ export async function discover(adapter,{origin,start,maxPages=LIMITS.pages}) {
     const from=queue.shift();
     const links=[...new Set(visited.get(from).links)].sort();
     for (const href of links) {
-      if (!cache.has(href) && nodes.length>=maxPages) {
+      if (!cache.has(href) && !failed.has(href) && nodes.length>=maxPages) {
         status="bounded";reason="PAGE_BUDGET";break scan;
       }
       let result;
@@ -91,12 +100,12 @@ export async function replayRoute(adapter, route) {
   const outcome=(status,reason)=>({schema:"waymark.replay",version:1,status,reason,
     verifiedSteps,lastVerified,requests:adapter.requests});
   try {
-    current=validateObservation(await adapter.visit(route.start),route.start);
+    current=validateObservation(await adapter.visit(route.start,[]),route.start);
     if(current.path!==route.start || current.redirects.length) return outcome("stopped","DESTINATION_CHANGED");
     lastVerified=current.path;
     for(const step of route.steps) {
       if (!current.links.includes(step.href)) return outcome("stopped","MISSING_LINK");
-      current=validateObservation(await adapter.visit(step.href),step.href);
+      current=validateObservation(await adapter.visit(step.href,step.redirects),step.href);
       if(current.path!==step.to || JSON.stringify(current.redirects)!==JSON.stringify(step.redirects))
         return outcome("stopped","DESTINATION_CHANGED");
       lastVerified=current.path;verifiedSteps++;

@@ -100,3 +100,38 @@ test("auth/challenge stops discovery safely and missing replay link stops before
   const good=adapter({"/":{links:["/docs"]},"/docs":{links:["/guide"]},"/guide":{}});
   assert.equal((await replayRoute(good,r)).status,"verified");
 });
+
+test("direct canonical provenance is retrieved rather than inferred from an alias",async()=>{
+  const a=adapter({"/":{links:["/a-alias","/z"]},
+    "/a-alias":{path:"/z",redirects:["/z"],links:["/"]},
+    "/z":{path:"/other",redirects:["/other"],links:[]}});
+  const g=await discover(a,{origin,start:"/"});
+  assert.equal(a.requests,3);
+  assert.deepEqual(g.edges.find(x=>x.href==="/z"),e("/","/z","/other",["/other"]));
+  const conflict=await discover(adapter({"/":{links:["/a-alias","/z"]},
+    "/a-alias":{path:"/z",redirects:["/z"],links:["/"]},"/z":{links:["/extra"]}}),{origin,start:"/"});
+  assert.equal(conflict.diagnostics.status,"stopped");
+  assert.equal(conflict.diagnostics.reason,"DESTINATION_CHANGED");
+  assert.equal(conflict.edges.filter(x=>x.href==="/z").length,0);
+});
+test("recoverable missing links are memoized, not repeatedly requested",async()=>{
+  const a=adapter({"/":{links:["/a","/b"]},"/a":{links:["/missing"]},"/b":{links:["/missing"]}});
+  const found=await discover(a,{origin,start:"/"});
+  assert.equal(a.requests,4);assert.equal(found.diagnostics.skipped,2);
+});
+test("offline route audit distinguishes changed, unobserved and matched without auto-repair",async()=>{
+  const {auditRoute}=await import("../lib/audit.mjs");
+  const source=fixture(),route=findRoute(source,"/","/guide");
+  assert.equal(auditRoute(route,source).status,"matched");
+  const modified={...source,edges:source.edges.map(edge=>edge.href==="/docs"&&edge.from==="/"?e("/","/docs","/other",["/other"]):edge)};
+  const changed=auditRoute(route,modified);
+  assert.equal(changed.status,"changed");assert.equal(changed.checks[0].status,"changed");
+  assert.deepEqual(changed.candidate.steps.map(s=>s.href),["/other","/guide"]);
+  const partial={...source,edges:source.edges.filter(edge=>edge.from!=="/docs"),diagnostics:{status:"bounded",reason:"PAGE_BUDGET",requests:4,skipped:0}};
+  const uncertain=auditRoute(route,partial);
+  assert.equal(uncertain.status,"inconclusive");assert.equal(uncertain.checks[1].status,"not-observed");
+  assert.equal(uncertain.captureStatus,"bounded");
+  assert.throws(()=>auditRoute(route,{...source,origin:"http://127.0.0.1:4170"}));
+  const zero=findRoute(source,"/","/");
+  assert.equal(auditRoute(zero,source).status,"matched");
+});

@@ -37,9 +37,10 @@ test("actual Chromium isolated discovery, redirect graph, replay, and stop condi
     state.guidePresent=true;
     const alias={schema:"waymark.route",version:1,origin,start:"/",destination:"/guide",cost:3,
       steps:[g.edges.find(e=>e.href==="/old-guide")]};
-    state.redirectTarget="/tutorial";
+    state.redirectTarget="/tutorial";state.events.length=0;
     const changed=await replayRoute(await fresh(),alias);
-    assert.equal(changed.reason,"DESTINATION_CHANGED");assert.equal(changed.lastVerified,"/");state.redirectTarget="/guide";
+    assert.equal(changed.reason,"DESTINATION_CHANGED");assert.equal(changed.lastVerified,"/");
+    assert.ok(!state.events.some(e=>e.path==="/tutorial"),"unverified redirect must not be requested");state.redirectTarget="/guide";
 
     for(const [url,code]of [["/test-off-origin","OFF_ORIGIN"],["/test-auth-page","AUTH_REQUIRED"],
           ["/test-challenge-page","CHALLENGE"],["/test-restricted","AUTH_REQUIRED"],["/test-rate","RATE_LIMITED"]]){
@@ -76,6 +77,13 @@ test("actual CLI discovers, plans and verifies a route from artifact files",{tim
     const replay=await run(["replay","--origin",origin,"--owned-local","--route","guide.waymark","--out","verified.json"]);
     assert.equal(replay.code,0,replay.stderr);assert.equal(JSON.parse(replay.stdout).status,"verified");
     const requests=state.events.length;
+    const audit=await run(["audit","--graph","graph.json","--route","guide.waymark","--out","audit.json"]);
+    assert.equal(audit.code,0,audit.stderr);assert.equal(JSON.parse(audit.stdout).status,"matched");
+    assert.equal(state.events.length,requests,"offline audit must not issue network requests");
+    const budget=await run(["discover","--origin",origin,"--start","/","--owned-local","--out","limited.json","--max-requests","1"]);
+    assert.equal(budget.code,0,budget.stderr);assert.equal(JSON.parse(budget.stdout).diagnostics.reason,"REQUEST_BUDGET");
+    assert.equal(state.events.length,requests+1);
+    state.events.length=requests;
     const collision=await run(["discover","--origin",origin,"--start","/","--owned-local","--out","graph.json"]);
     assert.equal(collision.code,2);assert.equal(state.events.length,requests);
     assert.equal(state.effects,0);

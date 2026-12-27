@@ -5,7 +5,7 @@
 **Map the links. Plan the route. Verify every hop.**
 
 [![Waymark CI](https://github.com/revankarsushant46-cyber/ZeroTrack/actions/workflows/waymark.yml/badge.svg)](https://github.com/revankarsushant46-cyber/ZeroTrack/actions/workflows/waymark.yml)
-![Version](https://img.shields.io/badge/Experiment-v0.1-14685e)
+![Version](https://img.shields.io/badge/Experiment-v0.2-14685e)
 ![Scope](https://img.shields.io/badge/Scope-owned%20loopback%20fixtures-47655b)
 
 </div>
@@ -16,7 +16,7 @@ routes using Dijkstra's algorithm, and exports a versioned, inspectable
 `.waymark` file. Replay stops if the observed link or verified redirect chain
 is missing or changed.
 
-**v0.1 deliberately supports only explicitly owned, read-only numeric-loopback
+**v0.2 deliberately supports only explicitly owned, read-only numeric-loopback
 HTTP fixtures** (e.g. `http://127.0.0.1:4180`). It does not crawl arbitrary
 websites, automate accounts, click buttons, submit forms, capture credentials,
 solve CAPTCHA, or attempt bot-detection evasion.
@@ -47,6 +47,33 @@ node cli.mjs discover --origin http://127.0.0.1:4180 --start / --owned-local --o
 node cli.mjs plan --graph map.json --from / --to /guide --out guide.waymark
 node cli.mjs replay --origin http://127.0.0.1:4180 --owned-local --route guide.waymark --out verified.json
 ```
+
+### Audit route drift (offline)
+
+After changing a fixture, capture a fresh graph and compare the old route:
+
+```sh
+node cli.mjs discover --origin http://127.0.0.1:4180 --start / --owned-local --out updated.json --max-requests 24
+node cli.mjs audit --graph updated.json --route guide.waymark --out audit.json
+```
+
+Audit never starts a browser or makes requests. It reports each old step as
+matched, changed, or not-observed, with the exact expected/observed redirect
+evidence. A missing edge is inconclusive, not proof of deletion, even in a
+complete capture (failed/filtered links can be absent). When drift is detected
+and both endpoints are observed, the report includes a shortest-route candidate
+if one exists. Review it; use the separate `plan` command against the updated
+graph to export it, then explicitly replay it if appropriate. Nothing is
+automatically re-routed. Exit 0 means matched against this capture only; 2
+means changed, inconclusive, or an error. No content fingerprint or proof of
+live availability is implied.
+
+Discovery no longer infers direct canonical GET provenance from redirect aliases;
+conflicting observed link snapshots for a canonical page stop the capture.
+Recoverable failed hrefs are memoized within a capture to avoid redundant GETs.
+For both discover and replay, lower the per-run HTTP request budget with
+`--max-requests N` (1–96); each redirect GET consumes that budget. This is a
+network work bound, not a measurement of browser memory or elapsed time.
 
 The fixture's archived guide path redirects twice. Waymark prefers a route
 through `/docs` to `/guide` with **two GET hops**, rather than the archived
@@ -104,7 +131,7 @@ There is a deliberate separation between the **network gate** and the
   link labels, screenshots, browser credentials, cookies or history are returned
   or stored in artifacts. Rejected off-origin link strings are discarded.
 - Replay starts fresh, verifies the start, checks each link exists in the
-  current document, validates exact redirect sequence and final URL, then
+  current document, checks the exact expected redirect sequence before requesting each next target, then
   advances. There is no invisible fallback, challenge retry or credential path.
 
 Protected-path and auth/CAPTCHA signals are conservative heuristics, **not a
@@ -143,12 +170,12 @@ login, submit, pagination queries, or arbitrary site actions is attempted.
 
 ### Limits and failure behavior
 
-| Budget | v0.1 |
+| Budget | v0.2 |
 | --- | ---: |
 | Verified pages | 32 maximum (configurable lower) |
 | Eligible links per page | 32 |
 | Total observed edges | 1,024 |
-| Total document GETs per run | 96 |
+| Total document GETs per run | 96 maximum (configurable lower) |
 | Redirect hops per navigation | 3 |
 | HTML bytes per document | 1 MiB |
 | Artifact bytes | 2 MiB |
@@ -205,4 +232,4 @@ For a future resource experiment, run repeat trials on an isolated environment
 with pinned versions, fixed site graph/route, cold and warm starts separated,
 whole process-tree peak memory and elapsed time measured by a trustworthy
 external monitor; verify identical graph/replay results before comparing.
-No performance or memory-saving claim is made in v0.1.
+No performance or memory-saving claim is made in v0.2.
