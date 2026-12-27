@@ -1,10 +1,11 @@
 import {LIMITS,parseArtifact,validateGraph,validateRoute,findRoute,artifactJSON} from "/lib/model.mjs";
 import {analyzeContingencies,planWithoutDocument} from "/lib/contingency.mjs";
+import {emptyStudio,readStudio,updateStudio,traceRoute} from "/lib/studio.mjs";
 import {auditRoute} from "/lib/audit.mjs";
 const $=id=>document.getElementById(id);
 const E=(tag,text,cls)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(cls)node.className=cls;return node;};
 const S=(tag,attrs={})=>{const n=document.createElementNS("http://www.w3.org/2000/svg",tag);for(const [k,v]of Object.entries(attrs))n.setAttribute(k,String(v));return n;};
-let graph=null,start=null,destination=null,role="start",route=null,source="",savedRoute=null,audit=null,graphLoad=0,routeLoad=0,blockedPath=null,contingencies=null;
+let graph=null,start=null,destination=null,role="start",route=null,source="",savedRoute=null,audit=null,graphLoad=0,routeLoad=0,blockedPath=null,contingencies=null,forcedRoute=null,traceToken=0,studio=emptyStudio(),libraryUnavailable=false;
 
 function announce(text,warn=false){
   $("status").textContent=text;$("status").classList.toggle("warn",warn);
@@ -18,7 +19,7 @@ function normalStatus(){
 }
 function setGraph(value,label){
   // Validation first: invalid imports never replace the current usable graph.
-  graph=validateGraph(value);source=label;blockedPath=null;
+  graph=validateGraph(value);source=label;blockedPath=null;forcedRoute=null;
   const nodes=[...graph.nodes].sort();
   start=graph.nodes.includes(graph.entry)?graph.entry:nodes[0]??null;
   destination=nodes.includes("/guide")?"/guide":nodes.findLast(x=>x!==start)??start;
@@ -37,7 +38,7 @@ function setRole(value){
 function choose(path){
   if(!graph?.nodes.includes(path))return;
   if(role==="start")start=path;else destination=path;
-  blockedPath=null;
+  blockedPath=null;forcedRoute=null;
   render();
 }
 function renderList(){
@@ -80,7 +81,7 @@ function renderMap(){
     nodes.forEach((node,i)=>coords.set(node,{x:P+col*DX,y:top+i*DY}));
   }
   const defs=S("defs");
-  for(const [id,fill]of [["arrow","#8aa69b"],["route-arrow","#14685e"]]){
+  for(const [id,fill]of [["arrow","#77717c"],["route-arrow","#ed87ad"]]){
     const m=S("marker",{id,markerWidth:8,markerHeight:8,refX:6,refY:3,orient:"auto",markerUnits:"strokeWidth"});
     m.append(S("path",{d:"M0 0 L6 3 L0 6 Z",fill}));defs.append(m);
   }
@@ -98,8 +99,9 @@ function renderMap(){
       const bend=Math.max(a.x,b.x)+W+29;
       d="M"+x1+" "+y1+" C"+bend+" "+y1+" "+bend+" "+(y2-37)+" "+(b.x+W/2)+" "+b.y;
     }
-    const shape=S("path",{d,fill:"none",stroke:selected?"#14685e":"#93aaa0","stroke-width":selected?3:1.35,
+    const shape=S("path",{d,fill:"none",stroke:selected?"#ed87ad":"#5f5b63","stroke-width":selected?3:1.35,
       "stroke-linecap":"round","marker-end":"url(#"+(selected?"route-arrow":"arrow")+")"});
+    shape.setAttribute("data-link",edge.from+"|"+edge.href);
     const title=S("title");title.textContent=edge.from+" → "+edge.href+" → "+edge.to+" ("+edge.cost+" GET hops)";shape.append(title);
     svg.append(shape);
   };
@@ -109,12 +111,12 @@ function renderMap(){
   for(const [path,{x,y}]of coords){
     const endpoint=path===start||path===destination,selected=routeNodes.has(path);
     const g=S("g",{tabindex:0,role:"button","aria-label":"Set "+role+" to "+path});
-    g.classList.add("graph-node");
-    g.append(S("rect",{x,y,width:W,height:H,rx:9,fill:endpoint?"#dceee6":selected?"#eef7f1":"#fff",
-      stroke:endpoint?"#14685e":selected?"#5f9f8d":"#9fb6ab","stroke-width":endpoint?2:1}));
-    const label=S("text",{x:x+11,y:y+21,fill:"#203a31","font-size":12,"font-weight":endpoint?650:500,"font-family":"ui-monospace, Consolas, monospace"});
+    g.classList.add("graph-node");g.setAttribute("data-path",path);
+    g.append(S("rect",{x,y,width:W,height:H,rx:9,fill:endpoint?"#4a2436":selected?"#312333":"#1c1d21",
+      stroke:endpoint?"#ed87ad":selected?"#a66387":"#57515c","stroke-width":endpoint?2:1}));
+    const label=S("text",{x:x+11,y:y+21,fill:"#f2eef2","font-size":12,"font-weight":endpoint?650:500,"font-family":"ui-monospace, Consolas, monospace"});
     label.textContent=path.length>19?path.slice(0,17)+"…":path;g.append(label);
-    const info=S("text",{x:x+11,y:y+36,fill:"#486d60","font-size":10});
+    const info=S("text",{x:x+11,y:y+36,fill:"#c6bac7","font-size":10});
     info.textContent=path===start&&path===destination?"Start / destination":path===start?"Start":path===destination?"Destination":"Verified page";g.append(info);
     const title=S("title");title.textContent=path;g.append(title);
     g.addEventListener("click",()=>choose(path));g.addEventListener("keydown",event=>{
@@ -125,7 +127,7 @@ function renderMap(){
 function renderRoute(){
   $("start").textContent=start??"—";$("destination").textContent=destination??"—";
   const steps=$("steps");steps.replaceChildren();
-  route=start&&destination?(blockedPath?planWithoutDocument(graph,start,destination,blockedPath):findRoute(graph,start,destination)):null;
+  route=forcedRoute??(start&&destination?(blockedPath?planWithoutDocument(graph,start,destination,blockedPath):findRoute(graph,start,destination)):null);
   $("cost").textContent=route?String(route.cost):"—";$("export").disabled=!route;
   $("route-caption").textContent=route?route.steps.length+" link step"+(route.steps.length===1?"":"s")+". Cost is document GET hops, not latency.":"No verified route in the current bounded graph.";
   if(!route||!route.steps.length){
@@ -137,7 +139,7 @@ function renderRoute(){
     item.append(E("p","Verified "+step.to+" · "+step.cost+" GET hop"+(step.cost===1?"":"s")));steps.append(item);
   }
 }
-function render(){renderRoute();renderList();renderMap();renderContingencies();}
+function render(){traceToken++;renderRoute();renderList();renderMap();renderContingencies();$("trace").disabled=!graph||!start||!destination||!!blockedPath||!!forcedRoute;$("preset-save").disabled=!route||libraryUnavailable;$("trace-status").textContent="Actual settled-node and edge-relaxation sequence.";}
 $("set-start").addEventListener("click",()=>{setRole("start");renderList();renderMap();});
 $("set-goal").addEventListener("click",()=>{setRole("destination");renderList();renderMap();});
 $("filter").addEventListener("input",renderList);
@@ -203,7 +205,7 @@ $("route-file").addEventListener("change",async event=>{
 });
 $("audit-plan").addEventListener("click",()=>{
   if(!audit?.candidate)return;
-  start=audit.start;destination=audit.destination;blockedPath=null;render();
+  start=audit.start;destination=audit.destination;blockedPath=null;forcedRoute=null;render();
   announce("Candidate selected. Inspect and export separately; no navigation performed.");
 });
 $("audit-export").addEventListener("click",()=>{
@@ -229,15 +231,64 @@ function renderContingencies(){
     button.setAttribute("aria-pressed",String(blockedPath===c.path));
     button.append(E("code",c.path),E("span",c.status==="alternate-observed"?c.cost+" GET hops (+"+c.extraCost+")":"No observed alternate"));
     button.setAttribute("aria-label","Simulate unavailable "+c.path);
-    button.addEventListener("click",()=>{blockedPath=c.path;render();});
+    button.addEventListener("click",()=>{blockedPath=c.path;forcedRoute=null;render();});
     list.append(button);
   }
 }
-$("contingency-reset").addEventListener("click",()=>{blockedPath=null;render();});
+$("contingency-reset").addEventListener("click",()=>{blockedPath=null;forcedRoute=null;render();});
 $("contingency-export").addEventListener("click",()=>{
   if(!contingencies)return;
   const url=URL.createObjectURL(new Blob([artifactJSON(contingencies)],{type:"application/json"}));
   const a=E("a");a.href=url;a.download="route-contingency.json";document.body.append(a);a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 });
+const libraryKey="waymark.studio.v1";
+function setLibraryMessage(message){$("library-status").textContent=message;}
+try{studio=readStudio(localStorage.getItem(libraryKey));}catch{libraryUnavailable=true;setLibraryMessage("Stored library is invalid or unavailable. Nothing was overwritten.");}
+function saveStudio(next){
+  try{localStorage.setItem(libraryKey,JSON.stringify(next));studio=next;renderLibrary();return true;}
+  catch{setLibraryMessage("Local storage is unavailable or full. Existing presets preserved.");return false;}
+}
+function makeButton(label,action){const b=E("button",label,"minor");b.type="button";b.addEventListener("click",action);return b;}
+function renderLibrary(){
+  const list=$("presets");list.replaceChildren();
+  for(const item of studio.presets){
+    const box=E("article",undefined,"preset-row");const details=E("div");details.append(E("h3",item.name),E("code",item.route.destination),
+      E("p",item.route.cost+" GET hops · "+item.graph.diagnostics.status+" capture · "+(item.flag==="review"?"Flagged for review":"No manual flag")));
+    const actions=E("div",undefined,"preset-actions");
+    actions.append(makeButton("Load",()=>{setGraph(item.graph,"Saved preset");start=item.route.start;destination=item.route.destination;forcedRoute=item.route;render();saveStudio(updateStudio(studio,"loaded",item.id,Date.now()));}),
+      makeButton(item.flag==="review"?"Clear flag":"Flag",()=>saveStudio(updateStudio(studio,item.flag==="review"?"cleared":"flagged",item.id,Date.now()))),
+      makeButton("Remove",()=>{if(confirm("Remove this local preset?"))saveStudio(updateStudio(studio,"removed",item.id,Date.now()));}));
+    box.append(details,actions);list.append(box);
+  }
+  const hist=$("history");hist.replaceChildren();
+  for(const h of studio.history)hist.append(E("li",h.action+" · "+h.name+" · "+new Date(h.at).toLocaleString()));
+  if(!libraryUnavailable)setLibraryMessage(studio.presets.length+" / 8 local presets · "+studio.history.length+" recorded actions");
+}
+$("preset-form").addEventListener("submit",event=>{
+  event.preventDefault();if(!graph||!route||libraryUnavailable)return;
+  const name=$("preset-name").value.trim();if(!name)return;
+  try{const next=updateStudio(studio,"saved",{id:crypto.randomUUID(),name,graph:structuredClone(graph),route:structuredClone(route),flag:"clear"},Date.now());
+    if(saveStudio(next))$("preset-name").value="";}
+  catch{setLibraryMessage("Could not save: library cap reached or route evidence inconsistent.");}
+});
+$("trace").addEventListener("click",async()=>{
+  if(!graph||!start||!destination||blockedPath||forcedRoute)return;
+  const token=++traceToken,{frames,route:result}=traceRoute(graph,start,destination);
+  const nodes=new Map([...$("graph").querySelectorAll("[data-path]")].map(n=>[n.getAttribute("data-path"),n]));
+  const edges=new Map([...$("graph").querySelectorAll("[data-link]")].map(n=>[n.getAttribute("data-link"),n]));
+  for(const n of nodes.values())n.classList.remove("settled","current");
+  for(const n of edges.values())n.classList.remove("relaxed");
+  const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
+  for(const [i,frame] of frames.entries()){
+    if(token!==traceToken)return;
+    for(const n of nodes.values())n.classList.remove("current");
+    nodes.get(frame.node)?.classList.add("settled","current");
+    for(const e of frame.relaxed)edges.get(e.from+"|"+e.href)?.classList.add("relaxed");
+    $("trace-status").textContent=(i+1)+" / "+frames.length+" · Settled "+frame.node+" · cost "+frame.cost+" · "+frame.relaxed.length+" relaxed edges";
+    if(!reduce)await new Promise(resolve=>setTimeout(resolve,190));
+  }
+  if(token===traceToken){for(const n of nodes.values())n.classList.remove("current");$("trace-status").textContent=result?"Search complete · "+result.cost+" GET hops · "+frames.length+" settled nodes":"Search complete · no observed route";}
+});
+renderLibrary();
 example();

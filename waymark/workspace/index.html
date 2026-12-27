@@ -6,7 +6,7 @@
 <body>
 <header class="top">
   <a class="brand" href="/" aria-label="Waymark workspace">
-    <svg aria-hidden="true" viewBox="0 0 40 40" width="36" height="36"><rect x="1" y="1" width="38" height="38" rx="11" fill="#155f56"/><path d="M9 26 16 15 23 24 31 11M25 11h6v6" fill="none" stroke="#e3f5ec" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9" cy="26" r="2" fill="#e3f5ec"/></svg>
+    <svg aria-hidden="true" viewBox="0 0 40 40" width="36" height="36"><rect x="1" y="1" width="38" height="38" rx="11" fill="#9b3058"/><path d="M9 26 16 15 23 24 31 11M25 11h6v6" fill="none" stroke="#ffe5ec" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9" cy="26" r="2" fill="#ffe5ec"/></svg>
     <span>Waymark <small>Navigator</small></span>
   </a>
   <div class="top-actions"><span class="local"><i></i> Browser-local planner</span>
@@ -16,10 +16,16 @@
 </header>
 <main>
   <section class="overview">
-    <div><h1>Route workspace</h1><p>Explore verified read-only link paths. Choose endpoints, inspect evidence, and export a replayable route.</p></div>
+    <div><h1>Navigation studio.</h1><p>Maintain your routes, inspect captured evidence and plan every step. Browser-local workspace; no website is visited here.</p></div>
     <div class="source"><span id="source">Loading example</span><code id="origin">—</code></div>
   </section>
-  <p class="notice" id="status" role="status">Reading graph…</p>
+  <section class="pane library-panel">
+  <div><h2>Saved navigations</h2><p>Keep up to eight locally saved graph-and-route presets. Storage stays in this browser; export .waymark to use in the extension.</p></div>
+  <form id="preset-form"><label for="preset-name">Preset name</label><input id="preset-name" maxlength="64" placeholder="e.g. Documentation review" required><button id="preset-save" class="primary" disabled>Save current route</button></form>
+  <p id="library-status" role="status">No presets yet.</p><div id="presets" class="presets"></div>
+  <details><summary>Local activity history</summary><ol id="history" class="history"></ol></details>
+</section>
+<p class="notice" id="status" role="status">Reading graph…</p>
   <div class="layout">
     <aside class="rail pane">
       <h2>Verified pages <span class="tag" id="page-count">0</span></h2>
@@ -34,6 +40,7 @@
     </aside>
     <section class="map pane">
       <header class="panel-head"><div><h2>Navigation graph</h2><p>Arrows show observed link direction.</p></div><div class="map-count"><span id="edge-count">0 edges</span><span id="request-count">0 GETs</span></div></header>
+      <div class="tracebar"><button class="minor" id="trace" disabled>Trace route search</button><span id="trace-status" role="status">Actual settled-node and edge-relaxation sequence.</span></div>
       <div id="map-scroll" class="canvas"><svg id="graph" aria-label="Directed graph of verified pages" role="img"></svg></div>
       <div class="legend"><span><i class="line selected"></i> Planned route</span><span><i class="line"></i> Other verified edge</span><span><i class="dot"></i> Verified page</span></div>
     </section>
@@ -61,7 +68,7 @@
   <div class="audit-actions"><button id="audit-plan" class="minor" disabled>Select candidate</button><button id="audit-export" class="minor" disabled>Export audit JSON</button></div>
   <p class="hint">Missing evidence is inconclusive, not proof of deletion. Discovery and replay require the local CLI; Blood Browser is not integrated.</p>
 </section>
-<footer class="footer"><span>v0.5 · numeric-loopback owned fixtures only</span><span>Local CLI uses aggregate HTTP waiting and HTML body limits. No crawling or credentials inside this workspace.</span></footer>
+<footer class="footer"><span>v0.6 · numeric-loopback owned fixtures only</span><span>Extension: explicit tab inspection • CLI: owned loopback discovery/replay • No remote crawler</span></footer>
 </main>
 <script type="module" src="/workspace/app.mjs"></script>
 </body></html>

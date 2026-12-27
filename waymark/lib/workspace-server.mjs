@@ -5,6 +5,7 @@ const assets=new Map([
   ["/workspace/app.mjs",["../workspace/app.mjs","application/javascript; charset=utf-8"]],
   ["/workspace/style.css",["../workspace/style.css","text/css; charset=utf-8"]],
   ["/lib/contingency.mjs",["./contingency.mjs","application/javascript; charset=utf-8"]],
+  ["/lib/studio.mjs",["./studio.mjs","application/javascript; charset=utf-8"]],
   ["/lib/audit.mjs",["./audit.mjs","application/javascript; charset=utf-8"]],
   ["/lib/model.mjs",["./model.mjs","application/javascript; charset=utf-8"]],
   ["/workspace/example.json",["../workspace/example.json","application/json; charset=utf-8"]],
