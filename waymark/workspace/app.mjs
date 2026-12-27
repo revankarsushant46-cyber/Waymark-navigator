@@ -1,8 +1,9 @@
-import {LIMITS,parseArtifact,validateGraph,findRoute,artifactJSON} from "/lib/model.mjs";
+import {LIMITS,parseArtifact,validateGraph,validateRoute,findRoute,artifactJSON} from "/lib/model.mjs";
+import {auditRoute} from "/lib/audit.mjs";
 const $=id=>document.getElementById(id);
 const E=(tag,text,cls)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(cls)node.className=cls;return node;};
 const S=(tag,attrs={})=>{const n=document.createElementNS("http://www.w3.org/2000/svg",tag);for(const [k,v]of Object.entries(attrs))n.setAttribute(k,String(v));return n;};
-let graph=null,start=null,destination=null,role="start",route=null,source="";
+let graph=null,start=null,destination=null,role="start",route=null,source="",savedRoute=null,audit=null,graphLoad=0,routeLoad=0;
 
 function announce(text,warn=false){
   $("status").textContent=text;$("status").classList.toggle("warn",warn);
@@ -25,7 +26,7 @@ function setGraph(value,label){
   $("edge-count").textContent=graph.edges.length+" edges";
   $("request-count").textContent=graph.diagnostics.requests+" GETs";
   $("filter").value="";
-  normalStatus();render();
+  normalStatus();render();renderAudit();
 }
 function setRole(value){
   role=value;
@@ -142,19 +143,22 @@ $("import").addEventListener("click",()=>$("file").click());
 $("file").addEventListener("change",async event=>{
   const file=event.target.files?.[0];
   if(!file)return;
+  const token=++graphLoad;
   try{
     if(file.size>LIMITS.artifactBytes)throw Error();
     const content=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());
-    setGraph(parseArtifact(content),"Imported local graph");
-  }catch{announce("Graph import rejected. Select a valid, bounded Waymark graph v1 JSON file. Existing selection preserved.",true);}
+    if(token===graphLoad)setGraph(parseArtifact(content),"Imported local graph");
+  }catch{if(token===graphLoad)announce("Graph import rejected. Select a valid, bounded Waymark graph v1 JSON file. Existing selection preserved.",true);}
   finally{event.target.value="";}
 });
 async function example(){
+  const token=++graphLoad;
   try{
     const r=await fetch("/workspace/example.json",{cache:"no-store"});
     if(!r.ok)throw Error();
-    setGraph(parseArtifact(await r.text()),"Illustrative example");
-  }catch{announce("Example unavailable. Import a local Waymark graph to continue.",true);}
+    const value=parseArtifact(await r.text());
+    if(token===graphLoad)setGraph(value,"Illustrative example");
+  }catch{if(token===graphLoad)announce("Example unavailable. Import a local Waymark graph to continue.",true);}
 }
 $("example").addEventListener("click",example);
 $("export").addEventListener("click",()=>{
@@ -163,5 +167,47 @@ $("export").addEventListener("click",()=>{
   const url=URL.createObjectURL(blob);const anchor=E("a");anchor.href=url;anchor.download="route.waymark";
   document.body.append(anchor);anchor.click();anchor.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
   announce("Route file exported. CLI replay will require the same explicit loopback origin.");
+});
+function renderAudit(){
+  audit=null;const list=$("audit-steps");list.replaceChildren();
+  $("audit-plan").disabled=true;$("audit-export").disabled=true;
+  if(!savedRoute){$("audit-status").textContent="Import a saved .waymark to compare it with the graph above.";return;}
+  if(!graph){$("audit-status").textContent="Load a graph first.";return;}
+  try{audit=auditRoute(savedRoute,graph);}catch{
+    $("audit-status").textContent="Route origin does not match the current graph. Choose a matching graph.";
+    return;
+  }
+  $("audit-status").textContent={matched:"Matched against this capture only.",changed:"Observed route drift.",inconclusive:"Inconclusive: the current capture lacks some route evidence."}[audit.status]+" Capture: "+audit.captureStatus+".";
+  for(const check of audit.checks){
+    const row=E("li");row.append(E("strong",check.status),E("code",check.from+" → "+check.href));
+    row.append(E("p","Expected: "+[check.expected.href,...check.expected.redirects].join(" → ")));
+    row.append(E("p",check.observed?"Observed: "+[check.observed.href,...check.observed.redirects].join(" → "):"No matching edge observed."));
+    list.append(row);
+  }
+  $("audit-plan").disabled=!audit.candidate;$("audit-export").disabled=false;
+  if(audit.candidate)list.append(E("li","Candidate: "+audit.candidate.steps.length+" steps · "+audit.candidate.cost+" GET hops. Review before selecting."));
+}
+$("audit-import").addEventListener("click",()=>$("route-file").click());
+$("route-file").addEventListener("change",async event=>{
+  const file=event.target.files?.[0];if(!file)return;
+  const token=++routeLoad;
+  try{
+    if(file.size>LIMITS.artifactBytes)throw Error();
+    const value=validateRoute(parseArtifact(new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer())));
+    if(token!==routeLoad)return;
+    savedRoute=value;renderAudit();
+  }catch{if(token===routeLoad)$("audit-status").textContent="Route import rejected. Previous route and graph preserved.";}
+  finally{event.target.value="";}
+});
+$("audit-plan").addEventListener("click",()=>{
+  if(!audit?.candidate)return;
+  start=audit.start;destination=audit.destination;render();
+  announce("Candidate selected. Inspect and export separately; no navigation performed.");
+});
+$("audit-export").addEventListener("click",()=>{
+  if(!audit)return;
+  const url=URL.createObjectURL(new Blob([artifactJSON(audit)],{type:"application/json"}));
+  const a=E("a");a.href=url;a.download="route-audit.json";document.body.append(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
 });
 example();

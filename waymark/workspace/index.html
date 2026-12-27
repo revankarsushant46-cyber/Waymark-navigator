@@ -9,7 +9,7 @@
     <svg aria-hidden="true" viewBox="0 0 40 40" width="36" height="36"><rect x="1" y="1" width="38" height="38" rx="11" fill="#155f56"/><path d="M9 26 16 15 23 24 31 11M25 11h6v6" fill="none" stroke="#e3f5ec" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9" cy="26" r="2" fill="#e3f5ec"/></svg>
     <span>Waymark <small>Navigator</small></span>
   </a>
-  <div class="top-actions"><span class="local"><i></i> Local workspace</span>
+  <div class="top-actions"><span class="local"><i></i> Browser-local planner</span>
   <button id="example" class="minor">Example graph</button>
   <button id="import" class="primary">Import graph</button>
   <input type="file" id="file" accept="application/json,.json" hidden></div>
@@ -46,7 +46,15 @@
       <p class="hint">Export contains versioned paths and redirect evidence only. Run CLI replay against the same explicitly owned loopback origin.</p>
     </aside>
   </div>
-  <footer class="footer"><span>v0.1 · numeric-loopback owned fixtures only</span><span>No crawling or credentials inside this workspace.</span></footer>
+  <section class="pane audit-panel">
+  <div class="audit-head"><div><h2>Route drift audit</h2><p>Compare a saved route against the current graph, without contacting the fixture.</p></div>
+  <button id="audit-import" class="minor">Import saved route</button><input type="file" id="route-file" accept=".waymark,.json,application/json" hidden></div>
+  <p class="audit-status" id="audit-status" role="status">Import a saved .waymark to compare it with the graph above.</p>
+  <ul id="audit-steps" class="audit-steps"></ul>
+  <div class="audit-actions"><button id="audit-plan" class="minor" disabled>Select candidate</button><button id="audit-export" class="minor" disabled>Export audit JSON</button></div>
+  <p class="hint">Missing evidence is inconclusive, not proof of deletion. Discovery and replay require the local CLI; Blood Browser is not integrated.</p>
+</section>
+<footer class="footer"><span>v0.3 · numeric-loopback owned fixtures only</span><span>No crawling or credentials inside this workspace.</span></footer>
 </main>
 <script type="module" src="/workspace/app.mjs"></script>
 </body></html>

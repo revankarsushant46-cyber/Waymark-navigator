@@ -111,6 +111,41 @@ test("real workspace import, graph selection, route export and small viewport",{
     await page.locator("#file").setInputFiles({name:"bad.json",mimeType:"application/json",buffer:Buffer.from('{"schema":"bad"}')});
     await page.getByText(/Graph import rejected/).waitFor();
     assert.equal(await page.locator("#cost").textContent(),"3");
+    const requests=[];page.on("request",req=>requests.push(req.url()));
+    const originalGraph=JSON.parse(await readFile(new URL("../workspace/example.json",import.meta.url),"utf8"));
+    const auditInput={name:"original.waymark",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(route))};
+    await page.locator("#route-file").setInputFiles(auditInput);
+    await page.getByText("Matched against this capture only.",{exact:false}).waitFor();
+    const altered={...originalGraph,edges:originalGraph.edges.filter(e=>!(e.from===route.steps[0].from&&e.href===route.steps[0].href))};
+    await page.locator("#file").setInputFiles({name:"new.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(altered))});
+    await page.getByText(/Inconclusive: the current capture/).waitFor();
+    assert.ok(await page.locator("#audit-plan").isEnabled());
+    await page.locator("#audit-plan").click();
+    assert.equal(await page.locator("#destination").textContent(),route.destination);
+    const auditDownload=page.waitForEvent("download");
+    await page.locator("#audit-export").click();
+    const report=JSON.parse(await readFile(await (await auditDownload).path(),"utf8"));
+    assert.equal(report.status,"inconclusive");assert.ok(report.candidate);
+    assert.deepEqual(requests,[],"graph and route import / audit must be browser local");
+    await page.locator("#file").setInputFiles({name:"original.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(originalGraph))});
+    await page.getByText("Matched against this capture only.",{exact:false}).waitFor();
+    // The example fetch must never overwrite a graph chosen while it was in flight.
+    let release,requested;
+    const waiting=new Promise(resolve=>{requested=resolve;});
+    const hold=new Promise(resolve=>{release=resolve;});
+    await page.route("**/workspace/example.json",async intercepted=>{
+      requested();await hold;await intercepted.fulfill({status:200,contentType:"application/json",body:JSON.stringify(originalGraph)});
+    });
+    await page.locator("#example").click();await waiting;
+    await page.locator("#file").setInputFiles({name:"new.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(altered))});
+    await page.getByText(/Inconclusive: the current capture/).waitFor();
+    const response=page.waitForResponse(r=>r.url().endsWith("/workspace/example.json"));release();await (await response).finished();
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.match(await page.locator('#audit-status').textContent(),/Inconclusive/);
+    await page.unroute("**/workspace/example.json");
+    await page.locator("#file").setInputFiles({name:"original.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(originalGraph))});
+    await page.getByText("Matched against this capture only.",{exact:false}).waitFor();
+    await page.locator("#nodes").getByRole("button",{name:"Set destination to /tutorial",exact:true}).click();
     const screenshotDir=process.env.WAYMARK_SCREENSHOTS;
     if(screenshotDir){await mkdir(screenshotDir,{recursive:true});await page.screenshot({path:path.join(screenshotDir,"workspace-desktop.png")});}
     await page.setViewportSize({width:390,height:844});

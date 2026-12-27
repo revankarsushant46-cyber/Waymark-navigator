@@ -4,8 +4,8 @@
 
 **Map the links. Plan the route. Verify every hop.**
 
-[![Waymark CI](https://github.com/revankarsushant46-cyber/ZeroTrack/actions/workflows/waymark.yml/badge.svg)](https://github.com/revankarsushant46-cyber/ZeroTrack/actions/workflows/waymark.yml)
-![Version](https://img.shields.io/badge/Experiment-v0.2-14685e)
+[![Waymark CI](https://github.com/revankarsushant46-cyber/Waymark-navigator/actions/workflows/waymark.yml/badge.svg)](https://github.com/revankarsushant46-cyber/Waymark-navigator/actions/workflows/waymark.yml)
+![Version](https://img.shields.io/badge/Experiment-v0.3-14685e)
 ![Scope](https://img.shields.io/badge/Scope-owned%20loopback%20fixtures-47655b)
 
 </div>
@@ -16,7 +16,7 @@ routes using Dijkstra's algorithm, and exports a versioned, inspectable
 `.waymark` file. Replay stops if the observed link or verified redirect chain
 is missing or changed.
 
-**v0.2 deliberately supports only explicitly owned, read-only numeric-loopback
+**v0.3 deliberately supports only explicitly owned, read-only numeric-loopback
 HTTP fixtures** (e.g. `http://127.0.0.1:4180`). It does not crawl arbitrary
 websites, automate accounts, click buttons, submit forms, capture credentials,
 solve CAPTCHA, or attempt bot-detection evasion.
@@ -88,7 +88,7 @@ npm run workspace
 
 Open **http://127.0.0.1:4175**. Import the generated `map.json` graph, select
 start and destination from verified paths, inspect the directed map and exact
-redirect steps, then export a `route.waymark`. The built-in example graph is
+redirect steps, then export a `route.waymark`. Import a prior route into the audit panel to compare capture evidence, select a suggested candidate explicitly, and export an audit report. The built-in example graph is
 illustrative, not a measured crawl.
 
 The workspace handles graph files in the browser only: no form/network import,
@@ -170,7 +170,7 @@ login, submit, pagination queries, or arbitrary site actions is attempted.
 
 ### Limits and failure behavior
 
-| Budget | v0.2 |
+| Budget | v0.3 |
 | --- | ---: |
 | Verified pages | 32 maximum (configurable lower) |
 | Eligible links per page | 32 |
@@ -232,4 +232,4 @@ For a future resource experiment, run repeat trials on an isolated environment
 with pinned versions, fixed site graph/route, cold and warm starts separated,
 whole process-tree peak memory and elapsed time measured by a trustworthy
 external monitor; verify identical graph/replay results before comparing.
-No performance or memory-saving claim is made in v0.2.
+No performance or memory-saving claim is made in v0.3.

@@ -5,7 +5,7 @@ import {discover,replayRoute} from "./lib/engine.mjs";
 import {readArtifact,ensureNewOutput,writeArtifact} from "./lib/artifacts.mjs";
 import {createWorkspaceServer} from "./lib/workspace-server.mjs";
 
-const usage=`Waymark Navigator · local experiment v0.2
+const usage=`Waymark Navigator · local experiment v0.3
   node cli.mjs discover --origin http://127.0.0.1:4180 --start / --owned-local --out map.json [--max-pages 16] [--max-requests 24]
   node cli.mjs plan --graph map.json --from / --to /guide --out guide.waymark
   node cli.mjs audit --graph updated.json --route guide.waymark --out audit.json
