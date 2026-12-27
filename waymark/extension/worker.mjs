@@ -1,23 +1,29 @@
 import {sessionKey,scopeOf,routeAllowed} from "./inspector.mjs";
 import {NATIVE_NAME,validateNativeRequest,validateNativeResponse} from "./native-protocol.mjs";
 import {LIBRARY_KEY,validateLibrary,changeLibrary} from "./session-library.mjs";
-const jobKey=id=>"waymark-job:"+id,jobs=new Map();
+const jobKey=id=>"waymark-job:"+id,captureKey=id=>"waymark-capture:"+id,jobs=new Map();
+const metadata=request=>({action:request.action,origin:request.origin,...(request.action==="verify"?{route:request.route}:{})});
 let libraryQueue=Promise.resolve();
 const reply=(ok,code=null)=>({ok,code});
 function validTab(id){return Number.isInteger(id)&&id>=0;}
 function storeJob(id,value){return chrome.storage.session.set({[jobKey(id)]:value});}
 function cancelJob(id,remove=false){
   const job=jobs.get(id);if(job){jobs.delete(id);clearTimeout(job.timer);try{job.port?.disconnect();}catch{}}
-  if(remove)return chrome.storage.session.remove(jobKey(id));
-  if(job)return storeJob(id,{status:"cancelled",action:job.request.action,origin:job.request.origin,code:"RUNNER_CANCELLED"});
-  return Promise.resolve();
+  if(remove)return chrome.storage.session.remove([jobKey(id),captureKey(id)]);
+  if(job)return storeJob(id,{status:"cancelled",...metadata(job.request),code:"RUNNER_CANCELLED"});
+  return chrome.storage.session.get(jobKey(id)).then(data=>{const old=data[jobKey(id)];if(old?.status==="running"&&!jobs.has(id))return storeJob(id,{...old,status:"cancelled",code:"RUNNER_CANCELLED"});});
 }
 async function complete(id,job,value){
-  if(jobs.get(id)!==job)return;
-  jobs.delete(id);clearTimeout(job.timer);
-  try{job.port?.disconnect();}catch{}
-  try{await chrome.tabs.get(id);}catch{return;}
-  await storeJob(id,value);
+  if(jobs.get(id)!==job||job.completing)return;
+  job.completing=true;clearTimeout(job.timer);
+  try{
+    const tab=await chrome.tabs.get(id).catch(()=>null),scope=scopeOf(tab?.url);
+    if(jobs.get(id)!==job||!tab||tab.status==="loading"||scope?.origin!==job.request.origin)return;
+    const record={...value,...metadata(job.request)};
+    const changes={[jobKey(id)]:record};
+    if(record.status==="completed"&&record.action==="capture")changes[captureKey(id)]=record.result;
+    await chrome.storage.session.set(changes);
+  }finally{if(jobs.get(id)===job)jobs.delete(id);try{job.port?.disconnect();}catch{}}
 }
 async function begin(id,raw){
   if(!validTab(id)||jobs.has(id)||jobs.size>=2)return reply(false,"BUSY");
@@ -25,14 +31,14 @@ async function begin(id,raw){
   if(!await chrome.permissions.contains({permissions:["nativeMessaging"]}))return reply(false,"PERMISSION_REQUIRED");
   const tab=await chrome.tabs.get(id).catch(()=>null),scope=scopeOf(tab?.url);
   const stored=(await chrome.storage.session.get(sessionKey(id)))[sessionKey(id)];
-  if(!tab?.active||!scope||scope.kind!=="loopback"||scope.origin!==request.origin||!stored||stored.origin!==request.origin||stored.stopped||
-     (request.action==="capture"&&request.start!==scope.path)||
+  if(!tab?.active||tab.status==="loading"||!scope||scope.kind!=="loopback"||scope.origin!==request.origin||!stored||stored.origin!==request.origin||stored.stopped||
+     (request.action==="capture"&&(stored.stale||request.start!==scope.path))||
      (request.action==="verify"&&(JSON.stringify(request.route)!==JSON.stringify(stored.route)||!routeAllowed(request.route,stored.excludedPaths??[]))))return reply(false,"ORIGIN_BLOCKED");
   // Reserve before connection; a second popup cannot race the same tab.
   if(jobs.has(id)||jobs.size>=2)return reply(false,"BUSY");
   const job={request,port:null,timer:null};jobs.set(id,job);
   try{
-    await storeJob(id,{status:"running",action:request.action,origin:request.origin});
+    await storeJob(id,{status:"running",...metadata(request)});
     if(jobs.get(id)!==job)return reply(false,"RUNNER_CANCELLED");
     const port=chrome.runtime.connectNative(NATIVE_NAME);job.port=port;
     job.timer=setTimeout(()=>void complete(id,job,{status:"error",action:request.action,origin:request.origin,code:"RUNNER_TIMEOUT"}).catch(()=>{}),50000);
@@ -51,6 +57,9 @@ chrome.runtime.onMessage.addListener((message,sender,sendResponse)=>{
   if(sender.id!==chrome.runtime.id||sender.url!==chrome.runtime.getURL("popup.html")||!message||typeof message!=="object")return false;
   if(message.type==="start-native"){
     void begin(message.tabId,message.request).then(sendResponse,()=>sendResponse(reply(false,"RUNNER_UNAVAILABLE")));return true;
+  }
+  if(message.type==="read-native"&&validTab(message.tabId)){
+    const id=message.tabId;void chrome.storage.session.get([jobKey(id),captureKey(id)]).then(async data=>{let value=data[jobKey(id)]??null;if(value?.status==="running"&&!jobs.has(id)){value={...value,status:"error",code:"RUNNER_UNAVAILABLE"};await storeJob(id,value);}return {ok:true,job:value,capture:data[captureKey(id)]??null};}).then(sendResponse,()=>sendResponse(reply(false,"RUNNER_UNAVAILABLE")));return true;
   }
   if(message.type==="cancel-native"&&validTab(message.tabId)){
     void cancelJob(message.tabId).then(()=>sendResponse(reply(true)),()=>sendResponse(reply(false,"RUNNER_UNAVAILABLE")));return true;

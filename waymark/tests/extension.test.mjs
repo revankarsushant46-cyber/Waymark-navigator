@@ -59,6 +59,15 @@ test("package and load actual MV3 extension; pure per-tab guard and bounded real
     assert.equal(await popup.getByText("Portable route",{exact:true}).count(),1);
     const current=await worker.evaluate(()=>chrome.storage.local.get("waymark-local-routes-v1"));
     assert.deepEqual(current["waymark-local-routes-v1"],[entry]);
+    // Seed a valid, bounded captured graph separately from a verification record.
+    const synthetic={schema:"waymark.graph",version:1,origin,entry:"/",nodes:["/","/docs"],edges:first.route.steps,diagnostics:{status:"complete",reason:"NONE",requests:2,skipped:0}};
+    const popupTabId=await worker.evaluate(async()=>{const tabs=await chrome.tabs.query({active:true,currentWindow:true});return tabs[0].id;});
+    await worker.evaluate(async ({id,graph,route})=>chrome.storage.session.set({["waymark-capture:"+id]:graph,["waymark-job:"+id]:{status:"running",action:"verify",origin:route.origin,route}}),{id:popupTabId,graph:synthetic,route:first.route});
+    const recovered=await popup.evaluate(async id=>chrome.runtime.sendMessage({type:"read-native",tabId:id}),popupTabId);
+    assert.equal(recovered.job.status,"error");assert.equal(recovered.job.code,"RUNNER_UNAVAILABLE");assert.deepEqual(recovered.capture,synthetic);
+    await popup.evaluate(async id=>chrome.runtime.sendMessage({type:"clear-native",tabId:id}),popupTabId);
+    const cleared=await popup.evaluate(async id=>chrome.runtime.sendMessage({type:"read-native",tabId:id}),popupTabId);
+    assert.equal(cleared.job,null);assert.equal(cleared.capture,null);
     await popup.locator("#view-inspect").click();
     if(process.env.WAYMARK_SCREENSHOTS){await mkdir(process.env.WAYMARK_SCREENSHOTS,{recursive:true});await popup.setViewportSize({width:360,height:740});await popup.screenshot({path:path.join(process.env.WAYMARK_SCREENSHOTS,"extension-popup.png"),fullPage:true});}
     // Actual toolbar invocation requires a real user gesture; exercise extension

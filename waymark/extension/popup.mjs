@@ -2,7 +2,7 @@ import {LIMITS,parseArtifact,validateRoute,validateGraph,artifactJSON} from "./m
 import {sessionKey,scopeOf,newSession,bindRoute,evaluateSession,armManual,inspectDocument,routeAllowed} from "./inspector.mjs";
 import {routeLanes,isRejected} from "./routes.mjs";
 import {LIBRARY_KEY,validateLibrary,validateBackup,backupLibrary,BACKUP_MAX_BYTES} from "./session-library.mjs";
-const $=id=>document.getElementById(id);let active=null,scope=null,session=null,observation=null,busy=false,job=null,goal=null,library=[];
+const $=id=>document.getElementById(id);let active=null,scope=null,session=null,observation=null,busy=false,job=null,capture=null,goal=null,library=[];
 function message(s,warn=false){$("status").textContent=s;$("status").classList.toggle("warn",warn);}
 async function getActive(){
   const [tab]=await chrome.tabs.query({active:true,currentWindow:true});return tab?.id===undefined?null:tab;
@@ -56,7 +56,7 @@ $("arm").addEventListener("click",async()=>{
 $("reset").addEventListener("click",async()=>{
   const tab=await getActive();if(tab)await chrome.storage.session.remove(sessionKey(tab.id));
   if(tab)await chrome.runtime.sendMessage({type:"clear-native",tabId:tab.id});
-  active=null;scope=null;session=null;observation=null;job=null;goal=null;$("evidence").hidden=true;message("This tab session cleared. Inspect again to bind.");render();
+  active=null;scope=null;session=null;observation=null;job=null;capture=null;goal=null;$("evidence").hidden=true;message("This tab session cleared. Inspect again to bind.");render();
 });
 
 const E=(tag,text,cls)=>{const el=document.createElement(tag);if(text!==undefined)el.textContent=text;if(cls)el.className=cls;return el;};
@@ -67,22 +67,24 @@ function view(name){
 for(const key of ["inspect","runner","routes"])$("view-"+key).addEventListener("click",()=>view(key));
 const compatible=()=>active&&scope&&session&&scope.kind==="loopback"&&session.origin===scope.origin&&!session.stopped;
 function graphFromJob(){
-  if(job?.status!=="completed"||job.action!=="capture"||job.origin!==session?.origin)return null;
-  try{return validateGraph(job.result);}catch{return null;}
+  if(!compatible())return null;
+  const graph=capture??(job?.status==="completed"&&job.action==="capture"?job.result:null);
+  try{const valid=validateGraph(graph);return valid.origin===session.origin?valid:null;}catch{return null;}
 }
 function renderRunner(){
   const enabled=!!compatible(),running=job?.status==="running";
-  $("capture").disabled=!enabled||running||!$("owned").checked;
+  $("capture").disabled=!enabled||!!session?.stale||running||!$("owned").checked;
   $("verify").disabled=!enabled||running||!session?.route||!$("owned").checked;
   $("cancel").disabled=!running;
   const codes={RUNNER_UNAVAILABLE:"Native runner not installed or unavailable. Follow the local setup instructions.",RUNNER_TIMEOUT:"Isolated runner stopped at its time limit.",RUNNER_CANCELLED:"Isolated job cancelled.",ORIGIN_BLOCKED:"Origin does not match the installed owned fixture.",FORMAT_INVALID:"Runner rejected invalid input.",INVALID_RESPONSE:"Runner response rejected.",RESPONSE_TOO_LARGE:"Result exceeds the bounded message size."};
-  $("job-status").textContent=!job?"No isolated job started.":running?"Isolated "+job.action+" running… no page in this tab is being navigated.":job.status==="cancelled"?"Isolated job cancelled.":job.status==="error"?(codes[job.code]??"Runner stopped; no fallback attempted."):
-    job.action==="verify"?(job.result.status==="verified"?"Route verified in isolated owned fixture · "+job.result.requests+" GETs. Recorded checks only.":"Isolated verification stopped · "+job.result.reason+" · "+job.result.verifiedSteps+" steps"):"Capture "+job.result.diagnostics.status+" · "+job.result.diagnostics.requests+" GETs";
+  $("job-status").textContent=!job||job.origin!==session?.origin?"No isolated job started.":running?"Isolated "+job.action+" running… no page in this tab is being navigated.":job.status==="cancelled"?"Isolated job cancelled.":job.status==="error"?(codes[job.code]??"Runner stopped; no fallback attempted."):
+    job.action==="verify"?(JSON.stringify(job.route)!==JSON.stringify(session?.route)?"Previous route verification; current route has not been verified.":job.result.status==="verified"?"Route verified in isolated owned fixture · "+job.result.requests+" GETs. Recorded checks only.":"Isolated verification stopped · "+job.result.reason+" · "+job.result.verifiedSteps+" steps"):"Capture "+job.result.diagnostics.status+" · "+job.result.diagnostics.requests+" GETs";
   const graph=graphFromJob();$("capture-result").hidden=!graph;if(!graph)return;
   $("capture-count").textContent=graph.nodes.length+" observed pages · "+graph.edges.length+" edges · "+graph.diagnostics.status;
   const rejected=$("capture-rejections");rejected.replaceChildren();
   for(const row of graph.rejections??[]){const e=E("div",undefined,"result-row");e.append(E("strong",isRejected(row.reason)?"Rejected by checks":"Not observed",isRejected(row.reason)?"blocked":"unknown"),E("code",row.from),E("p",row.reason.replaceAll("_"," ").toLowerCase()+" · "+row.count));rejected.append(e);}
   if(!rejected.childElementCount)rejected.append(E("p","No redacted rejection details recorded."));
+  if(!goal&&session?.route?.origin===graph.origin&&graph.nodes.includes(session.route.destination))goal=session.route.destination;
   const filter=$("destination-filter").value.toLowerCase();const destinations=$("destinations");destinations.replaceChildren();
   for(const path of graph.nodes.filter(x=>x.toLowerCase().includes(filter)).sort()){
     const b=button(path,()=>{goal=path;renderRunner();});b.setAttribute("aria-pressed",String(goal===path));destinations.append(b);
@@ -119,7 +121,7 @@ async function startNative(action){
     if(!allowed){message("Native permission declined. Passive inspection remains available.",true);return;}
     const reply=await chrome.runtime.sendMessage({type:"start-native",tabId:active.id,request});
     if(!reply?.ok){message("Isolated job not started: "+(reply?.code??"unavailable"),true);return;}
-    goal=null;message("Isolated job requested. The signed-in tab will not be navigated.");
+    if(action==="capture")goal=null;message("Isolated job requested. The signed-in tab will not be navigated.");
   }catch{message("Native runner unavailable. Follow the local setup instructions.",true);}
 }
 $("capture").addEventListener("click",()=>startNative("capture"));
@@ -146,12 +148,12 @@ $("save-route").addEventListener("submit",async event=>{
   if(response?.ok){$("route-name").value="";message("Route saved on this device.");}else message("Local route library is full or unavailable.",true);
 });
 chrome.storage.onChanged.addListener((changes,area)=>{
-  if(area==="session"&&active){const key="waymark-job:"+active.id;if(changes[key]){job=changes[key].newValue??null;renderRunner();}}
+  if(area==="session"&&active){const key="waymark-job:"+active.id;const ck="waymark-capture:"+active.id;if(changes[ck])capture=changes[ck].newValue??null;if(changes[key])job=changes[key].newValue??null;if(changes[ck]||changes[key])renderRunner();}
   if(area==="local"&&changes[LIBRARY_KEY]){try{library=validateLibrary(changes[LIBRARY_KEY].newValue??[]);}catch{library=[];}renderLibrary();}
 });
 (async()=>{try{
   active=await getActive();scope=scopeOf(active?.url);
-  if(active){const key=sessionKey(active.id),jk="waymark-job:"+active.id;const stored=await chrome.storage.session.get([key,jk]);session=stored[key]??null;job=stored[jk]??null;}
+  if(active){const key=sessionKey(active.id);const stored=await chrome.storage.session.get(key);session=stored[key]??null;const state=await chrome.runtime.sendMessage({type:"read-native",tabId:active.id});if(state?.ok){job=state.job;capture=state.capture;}}
   library=validateLibrary((await chrome.storage.local.get(LIBRARY_KEY))[LIBRARY_KEY]??[]);render();
 }catch{message("Local session/library unavailable.",true);render();}})();
 
