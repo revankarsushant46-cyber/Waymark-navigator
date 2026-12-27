@@ -25,7 +25,7 @@ function setGraph(value,label){
   start=graph.nodes.includes(graph.entry)?graph.entry:nodes[0]??null;
   destination=nodes.includes("/guide")?"/guide":nodes.findLast(x=>x!==start)??start;
   $("source").textContent=label;$("origin").textContent=graph.origin;
-  $("page-count").textContent=String(nodes.length);
+  $("page-count").textContent=String(nodes.length);$("metric-pages").textContent=String(nodes.length);$("metric-links").textContent=String(graph.edges.length);$("metric-requests").textContent=String(graph.diagnostics.requests);
   $("edge-count").textContent=graph.edges.length+" edges";
   $("request-count").textContent=graph.diagnostics.requests+" GETs";
   $("filter").value="";
@@ -82,9 +82,9 @@ function renderMap(){
   const DX=W+gap,contentWidth=P*2+(maxTargets-1)*DX+W;
   const width=Math.max(fit?available:700,contentWidth),height=Math.max(180,display.length*rowHeight+P);
   svg.setAttribute("viewBox","0 0 "+width+" "+height);svg.setAttribute("width",width);svg.setAttribute("height",height);
-  if(!display.length){const msg=S("text",{x:P,y:70,fill:"#e3b5c8","font-size":15});msg.textContent="No observed route for these endpoints and exclusions.";svg.append(msg);return;}
+  if(!display.length){const msg=S("text",{x:P,y:70,fill:"#d1cbd0","font-size":15});msg.textContent="No observed route for these endpoints and exclusions.";svg.append(msg);return;}
   const defs=S("defs");
-  const colors={chosen:"#57cf9a",alternate:"#ad8ea4",excluded:"#ff667e"};
+  const colors={chosen:"#57cf9a",alternate:"#a9a6ad",excluded:"#ff667e"};
   for(const [status,color] of Object.entries(colors)){
     const marker=S("marker",{id:"lane-"+status,markerWidth:8,markerHeight:8,refX:6,refY:3,orient:"auto",markerUnits:"strokeWidth"});
     marker.append(S("path",{d:"M0 0 L6 3 L0 6 Z",fill:color}));defs.append(marker);
@@ -110,9 +110,9 @@ function renderMap(){
       const flagged=flags.includes(path),known=graph.nodes.includes(path),endpoint=i===0||i===positions.length-1;
       const g=S("g",{"data-path":path});
       g.classList.add("graph-node","lane-"+status);if(known){g.setAttribute("tabindex","0");g.setAttribute("role","button");g.setAttribute("aria-label","Set "+role+" to "+path);g.addEventListener("click",()=>choose(path));g.addEventListener("keydown",event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();choose(path);}});}
-      const border=flagged?"#ff667e":status==="chosen"?"#4fae85":status==="excluded"?"#9d3a4c":"#5c4d5a";
-      g.append(S("rect",{x,y:ny,width:W,height:H,rx:7,fill:flagged?"#300a13":status==="chosen"?"#0c1b15":"#151218",stroke:border,"stroke-width":endpoint?1.8:1}));
-      const label=S("text",{x:x+10,y:ny+17,fill:"#fff4f8","font-size":12,"font-family":"ui-monospace,Consolas,monospace"});const chars=Math.max(6,Math.floor((W-19)/7));label.textContent=path.length>chars?path.slice(0,chars-1)+"…":path;g.append(label);
+      const border=flagged?"#ff667e":status==="chosen"?"#4fae85":status==="excluded"?"#9d3a4c":"#66636b";
+      g.append(S("rect",{x,y:ny,width:W,height:H,rx:7,fill:flagged?"#300a13":status==="chosen"?"#0c1b15":"#1d1c21",stroke:border,"stroke-width":endpoint?1.8:1}));
+      const label=S("text",{x:x+10,y:ny+17,fill:"#f3f2f3","font-size":12,"font-family":"ui-monospace,Consolas,monospace"});const chars=Math.max(6,Math.floor((W-19)/7));label.textContent=path.length>chars?path.slice(0,chars-1)+"…":path;g.append(label);
       const info=S("text",{x:x+10,y:ny+32,fill:flagged?"#ffc0cd":color,"font-size":10});info.textContent=flagged?"USER EXCLUDED":i===0?"START":i===positions.length-1?"DESTINATION":known?"OBSERVED PAGE":"REDIRECT HOP";g.append(info);
       const tip=S("title");tip.textContent=path;g.append(tip);svg.append(g);
     }
@@ -148,7 +148,7 @@ function renderRoute(){
   $("start").textContent=start??"—";$("destination").textContent=destination??"—";
   const steps=$("steps");steps.replaceChildren();
   route=forcedRoute??(start&&destination?(routeFlags().includes(start)||routeFlags().includes(destination)?null:findRoute(eligibleGraph(),start,destination)):null);
-  $("cost").textContent=route?String(route.cost):"—";$("export").disabled=!route;
+  $("cost").textContent=route?String(route.cost):"—";$("metric-cost").textContent=route?String(route.cost):"—";$("export").disabled=!route;
   $("route-caption").textContent=route?route.steps.length+" link step"+(route.steps.length===1?"":"s")+". Cost is document GET hops, not latency.":"No verified route in the current bounded graph.";
   if(!route||!route.steps.length){
     steps.append(E("li",route?"Already at the selected destination.":"Choose endpoints connected in the verified graph.","empty"));return;
@@ -315,3 +315,8 @@ $("clear-flags").addEventListener("click",()=>{manualFlags.clear();forcedRoute=n
 window.addEventListener("resize",()=>{traceToken++;renderMap();});
 renderLibrary();
 example();
+
+// Sidebar links remain ordinary fragment navigation; reflect deliberate navigation.
+const navigation=[...document.querySelectorAll(".sidebar nav a")];
+function updateNavigation(){const active=location.hash||"#overview";for(const link of navigation){if(link.hash===active)link.setAttribute("aria-current","location");else link.removeAttribute("aria-current");}}
+window.addEventListener("hashchange",updateNavigation);updateNavigation();
