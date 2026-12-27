@@ -1,21 +1,24 @@
-# STDLIB.md — ZeroTrack Enterprise Analytics
+# Standard-library architecture
 
-ZeroTrack completely replaces heavy web analytics frameworks, data visualization libraries, and ML-based bot protection services, targeting the elimination of `express.js`, `chart.js`, and `scikit-learn`.
+ZeroTrack originated in the Package Killer hackathon track: build essential
+analytics components from first principles.
 
-## 1. Package Killer Comparison Matrix
+| Concern | Approach |
+| --- | --- |
+| HTTP | Python `http.server`, local development only |
+| Database | `sqlite3`, indexed site/time and account/session lookups |
+| Authentication | `hashlib.scrypt`, salt, `secrets` opaque token, SHA-256 token digest |
+| Pseudonyms | `hmac` with SHA-256 and site/day separation |
+| Routing/validation | `urllib.parse`, strict bounded `json`, explicit ownership lookup |
+| Scoring | `math`, hand-chosen Gaussian parameters in log space |
+| Visualization | HTML/SVG strings with escaping and native browser JS |
+| QA | `unittest`, `http.client`, temporary SQLite databases, CI |
 
-| Feature | The Bloated Standard | ZeroTrack (Pure Python) | 
-| :--- | :--- | :--- | 
-| **Web Server** | FastAPI / Express.js (~50MB+) | Python `http.server` (0 MB) |
-| **Tracking Script** | Google Analytics / PostHog (~45KB) | Vanilla JS `navigator.sendBeacon` (<1KB) |
-| **Data Visualization** | `Chart.js` / `Recharts` (~200KB+) | Pure Python SVG Chart Engine (Generates raw XML & CSS animations) |
-| **Bot Detection** | Cloudflare / `scikit-learn` | Scratch-built Gaussian Naive Bayes Classifier using pure `math` |
-| **Privacy Hashing** | `bcrypt` / `crypto` packages | Python `hashlib` (SHA-256 with daily rolling salts) |
+No non-standard Python package is required at runtime. Zero external runtime
+packages is a design choice, not proof of improved latency, security, GDPR
+compliance or production readiness. The tracker is cookieless; owner login
+uses a session cookie. Site/day pseudonyms are not anonymized data.
 
-## 2. Standard Library Modules Utilized
-
-*   **`http.server` & `urllib.parse`**: Handles CORS preflight requests, serves the sub-1KB JavaScript beacon, and processes JSON payloads from incoming traffic.
-*   **`math`**: Powers a custom Gaussian Naive Bayes Machine Learning algorithm. It calculates probability density functions for page load times and DOM interaction velocities to flag bot traffic in real-time.
-*   **`sqlite3`**: Powers the cookieless analytics backend. Uses indexing to rapidly aggregate timeseries data for the dashboard.
-*   **`hashlib`**: Generates rolling daily SHA-256 hashes of IP addresses and User-Agents to guarantee GDPR compliance without storing PII.
-*   **Custom SVG Engine**: Completely replaces frontend charting libraries by calculating coordinate math, scaling maximum values, generating dynamic CSS `<linearGradient>`, and injecting `<polyline>` tags directly into the HTML response.
+The system does not block bots or detect DDoS attacks. Classifier parameters are
+heuristic and unvalidated. Any illustrative traffic/capacity figures must not be
+interpreted as live infrastructure measurements. See [QA.md](QA.md).

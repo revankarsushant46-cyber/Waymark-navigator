@@ -17,6 +17,8 @@ class PureTests(unittest.TestCase):
         detector = zerotrack.BotDetector()
         self.assertGreater(detector.predict_bot_probability(45, 0), .8)
         self.assertLess(detector.predict_bot_probability(1200, 12), .2)
+        self.assertTrue(0 <= detector.predict_bot_probability(10**9, 10**9) <= 1)
+        self.assertTrue(0 <= detector.predict_bot_probability(None, 0) <= 1)
 
     def test_svg_for_empty_and_zero_series(self):
         self.assertEqual(zerotrack.generate_dark_svg_chart({}), '')
@@ -38,6 +40,10 @@ class ApiTests(unittest.TestCase):
         self.server = zerotrack.HTTPServer(('127.0.0.1', 0), zerotrack.ZeroTrackHandler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
+        self.cookie = None
+        self.last_headers = {}
+        self.origin = 'https://example.test'
+        self.signup('owner@example.test')
 
     def tearDown(self):
         self.server.shutdown()
@@ -47,17 +53,33 @@ class ApiTests(unittest.TestCase):
         self.db_patch.stop()
         self.tmp.cleanup()
 
-    def request(self, method, path, body=None):
+    def request(self, method, path, body=None, *, cookie=True, origin=None, headers=None):
         with_connection = HTTPConnection('127.0.0.1', self.server.server_port, timeout=3)
+        request_headers = {'Content-Type': 'application/json'}
+        if cookie and self.cookie:
+            request_headers['Cookie'] = self.cookie
+        if path == '/api/track':
+            request_headers['Origin'] = self.origin if origin is None else origin
+        elif origin is not None:
+            request_headers['Origin'] = origin
+        if headers:
+            request_headers.update(headers)
         try:
-            with_connection.request(method, path, body=body, headers={'Content-Type': 'application/json'})
+            with_connection.request(method, path, body=body, headers=request_headers)
             response = with_connection.getresponse()
+            self.last_headers = dict(response.getheaders())
             return response.status, response.read().decode()
         finally:
             with_connection.close()
 
-    def register(self, domain='example.test'):
-        status, body = self.request('POST', '/api/register', json.dumps({'domain': domain}))
+    def signup(self, email):
+        status, _ = self.request('POST', '/api/signup', json.dumps({'email': email, 'password': 'fictional-password'}))
+        self.assertEqual(status, 200)
+        self.cookie = self.last_headers['Set-Cookie'].split(';', 1)[0]
+        return self.cookie
+
+    def register(self, domain='example.test', demo=False):
+        status, body = self.request('POST', '/api/register', json.dumps({'origin': 'https://' + domain, 'demo': demo}))
         self.assertEqual(status, 200)
         return json.loads(body)['site_id']
 
@@ -71,7 +93,9 @@ class ApiTests(unittest.TestCase):
             self.assertNotEqual(self.register(), self.register())
 
     def test_tracking_dashboard_escaping_and_site_isolation(self):
-        site = self.register('Example & Co.')
+        site = self.register()
+        with sqlite3.connect(self.db) as conn:
+            conn.execute('UPDATE sites SET domain=? WHERE id=?', ('Example & Co.', site))
         other = self.register('other.test')
         self.assertEqual(self.request('POST', '/api/track', json.dumps({'site_id': site, 'path': '/a<b>', 'load_time': 1200, 'interactions': 12}))[0], 200)
         status, html = self.request('GET', '/dashboard?site=' + site)
@@ -121,11 +145,11 @@ class ApiTests(unittest.TestCase):
                 self.assertEqual(len(data), days)
                 self.assertEqual(list(data)[0], cutoff.date().isoformat())
                 self.assertEqual(list(data)[-1], now.date().isoformat())
-                self.assertIn('Unique visitors</div><div class="metric-val">2', html)
+                self.assertIn('Daily visitor IDs</div><div class="metric-val">2', html)
                 self.assertEqual(sum(data.values()), 2)
-                self.assertIn('Bots Blocked (ML)</div><div class="metric-val" style="color:#ef4444;">1', html)
+                self.assertIn('Likely bots (heuristic)</div><div class="metric-val" style="color:#ef4444;">1', html)
                 self.assertIn('Avg. Load Time</div><div class="metric-val">0 ms', html)
-                self.assertIn('2 / 500 Connections', html)
+                self.assertIn('2 / 500 Visitor IDs', html)
                 self.assertIn('/window-start', html)
                 self.assertIn('/bot-within', html)
                 self.assertNotIn('/before-window', html)
@@ -149,6 +173,136 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.request('GET', '/dashboard?site='+site+'&days=99999')[0], 400)
         self.assertEqual(self.request('GET', '/dashboard?site=nonexistent')[0], 404)
         self.assertEqual(self.request('POST', '/nonexistent', '{}')[0], 404)
+
+    def test_authentication_account_isolation_and_persistent_ids(self):
+        cookie_a = self.cookie
+        site_a = self.register()
+        self.assertEqual(self.request('GET', '/dashboard?site=' + site_a, cookie=False)[0], 401)
+        self.assertEqual(self.request('POST', '/api/register', json.dumps({'origin': self.origin}), cookie=False)[0], 401)
+        self.cookie = None
+        cookie_b = self.signup('another@example.test')
+        site_b = self.register('other.test')
+        self.assertEqual(self.request('GET', '/dashboard?site=' + site_a)[0], 404)
+        sites = json.loads(self.request('GET', '/api/sites')[1])['sites']
+        self.assertEqual([s['site_id'] for s in sites], [site_b])
+        self.cookie = cookie_a
+        self.assertEqual(self.request('GET', '/dashboard?site=' + site_a)[0], 200)
+        self.assertEqual(self.request('GET', '/dashboard?site=' + site_b)[0], 404)
+        self.assertNotEqual(cookie_a, cookie_b)
+        with sqlite3.connect(self.db) as conn:
+            records = conn.execute('SELECT email,salt,digest FROM credentials ORDER BY email').fetchall()
+            self.assertEqual(len(records), 2)
+            self.assertNotEqual(records[0][1], records[1][1])
+            self.assertNotEqual(records[0][2], records[1][2])
+            self.assertNotIn('fictional-password', str(records))
+            tokens = conn.execute('SELECT token_hash FROM sessions').fetchall()
+            self.assertTrue(all(len(x[0]) == 64 and x[0] not in cookie_a and x[0] not in cookie_b for x in tokens))
+
+    def test_session_logout_expiration_rotation_and_cookie_flags(self):
+        site = self.register()
+        old = self.cookie
+        payload = json.dumps({'email': 'OWNER@example.test', 'password': 'fictional-password'})
+        self.assertEqual(self.request('POST', '/api/login', payload)[0], 200)
+        header = self.last_headers['Set-Cookie']
+        self.assertIn('HttpOnly', header)
+        self.assertIn('SameSite=Lax', header)
+        self.assertIn('Path=/', header)
+        renewed = header.split(';', 1)[0]
+        self.assertNotEqual(old, renewed)
+        self.assertEqual(self.request('GET', '/dashboard?site=' + site)[0], 401)
+        self.cookie = renewed
+        self.assertEqual(self.request('GET', '/dashboard?site=' + site)[0], 200)
+        self.assertEqual(self.request('POST', '/api/logout', '{}')[0], 200)
+        self.assertIn('Max-Age=0', self.last_headers['Set-Cookie'])
+        self.assertEqual(self.request('GET', '/dashboard?site=' + site)[0], 401)
+        self.cookie = None
+        self.assertEqual(self.request('POST', '/api/login', payload)[0], 200)
+        self.cookie = self.last_headers['Set-Cookie'].split(';', 1)[0]
+        with patch('zerotrack.time.time', return_value=zerotrack.time.time() + zerotrack.SESSION_LIFETIME + 1):
+            self.assertEqual(self.request('GET', '/dashboard?site=' + site)[0], 401)
+
+    def test_wrong_credentials_and_csrf_and_host(self):
+        status, _ = self.request('POST', '/api/login', json.dumps({'email':'owner@example.test','password':'wrong-password-1'}), cookie=False)
+        self.assertEqual(status, 401)
+        self.assertNotIn('Set-Cookie', self.last_headers)
+        self.assertEqual(self.request('POST','/api/login',json.dumps({'email':'missing@example.test','password':'wrong-password-1'}), cookie=False)[0], 401)
+        self.assertEqual(self.request('POST','/api/signup',json.dumps({'email':'owner@example.test','password':'fictional-password'}), cookie=False)[0], 409)
+        self.assertEqual(self.request('POST','/api/register',json.dumps({'origin':self.origin}),origin='https://evil.test')[0], 403)
+        self.assertEqual(self.request('POST','/api/register',json.dumps({'origin':self.origin}),headers={'Content-Type':'text/plain'})[0],415)
+        self.assertEqual(self.request('GET','/api/sites',headers={'Host':'evil.test'})[0],400)
+        self.assertEqual(self.request('POST','/api/register','{"origin":"https://example.test","origin":"https://evil.test"}')[0],400)
+        self.assertEqual(self.request('POST','/api/register',json.dumps({'origin':'https://user:pass@example.test'}))[0],400)
+
+    def test_live_collection_origin_demarcation_and_pseudonym_scope(self):
+        site = self.register()
+        second = self.register()
+        demo = self.register(demo=True)
+        with sqlite3.connect(self.db) as conn:
+            self.assertEqual(conn.execute('SELECT COUNT(*) FROM pageviews WHERE site_id=?',(site,)).fetchone()[0],0)
+        def record(sid, origin=None):
+            return self.request('POST','/api/track',json.dumps({'site_id':sid,'path':'/landing','load_time':None,'interactions':10}),
+                                cookie=False,origin=origin,headers={'Content-Type':'text/plain'})
+        self.assertEqual(record(site,'https://evil.test')[0],403)
+        self.assertEqual(record(site,'null')[0],403)
+        self.assertEqual(record(demo)[0],404)
+        now = 86400 * 30000 + 10
+        with patch('zerotrack.time.time',return_value=now):
+            self.assertEqual(record(site)[0],200)
+            self.assertEqual(self.last_headers['Access-Control-Allow-Origin'],self.origin)
+            self.assertEqual(record(site)[0],200)
+            self.assertEqual(record(second)[0],200)
+        with patch('zerotrack.time.time',return_value=now+86400):
+            self.assertEqual(record(site)[0],200)
+        with sqlite3.connect(self.db) as conn:
+            rows = conn.execute('SELECT site_id,session_hash,load_time FROM pageviews ORDER BY id').fetchall()
+        self.assertEqual(len(rows),4)
+        self.assertEqual(rows[0][1],rows[1][1])
+        self.assertNotEqual(rows[0][1],rows[2][1])
+        self.assertNotEqual(rows[0][1],rows[3][1])
+        self.assertIsNone(rows[0][2])
+        self.assertEqual(len(rows[0][1]),32)
+        self.assertEqual(self.request('POST','/api/track',json.dumps({'site_id':site,'path':'/page?email=private'}))[0],400)
+        self.assertEqual(self.request('POST','/api/track',json.dumps({'site_id':site,'path':'\ud800'}))[0],400)
+        self.assertIn('Synthetic demo',self.request('GET','/dashboard?site='+demo)[1])
+        self.assertIn('Live collection',self.request('GET','/dashboard?site='+site)[1])
+        self.assertIn("var script = document.currentScript;",self.request('GET','/track.js')[1])
+        self.assertNotIn("http://127.0.0.1:8081/api/track",self.request('GET','/track.js')[1])
+
+    def test_migration_preserves_legacy_rows_without_ownership(self):
+        # Create the old schema in a distinct temporary file, then initialize twice.
+        old_path = Path(self.tmp.name) / 'legacy.db'
+        with sqlite3.connect(old_path) as conn:
+            conn.execute('CREATE TABLE accounts(id TEXT PRIMARY KEY,name TEXT)')
+            conn.execute('CREATE TABLE sites(id TEXT PRIMARY KEY,account_id TEXT,domain TEXT)')
+            conn.execute("INSERT INTO accounts VALUES ('legacy_owner','User')")
+            conn.execute("INSERT INTO sites VALUES ('legacy_site','legacy_owner','example.test')")
+        with patch.object(zerotrack,'DB_FILE',str(old_path)):
+            zerotrack.init_db()
+            zerotrack.init_db()
+            with sqlite3.connect(old_path) as conn:
+                self.assertEqual(conn.execute("SELECT mode FROM sites WHERE id='legacy_site'").fetchone(),('legacy',))
+            self.cookie = None
+            self.signup('new@example.test')
+            self.assertEqual(self.request('GET','/dashboard?site=legacy_site')[0],404)
+            self.assertEqual(json.loads(self.request('GET','/api/sites')[1])['sites'],[])
+            self.assertEqual(self.request('POST','/api/track',json.dumps({'site_id':'legacy_site'}))[0],404)
+
+    def test_actual_demo_seed_only_demo_and_site_capacity(self):
+        self.seed_patch.stop()
+        try:
+            live = self.register()
+            demo = self.register(demo=True)
+            with sqlite3.connect(self.db) as conn:
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM pageviews WHERE site_id=?", (live,)).fetchone()[0], 0)
+                self.assertGreater(conn.execute("SELECT COUNT(*) FROM pageviews WHERE site_id=?", (demo,)).fetchone()[0], 0)
+                with self.assertRaises(ValueError):
+                    zerotrack.auto_seed_traffic(live, conn)
+        finally:
+            self.seed_patch.start()
+        self.register(demo=True)
+        self.register(demo=True)
+        self.assertEqual(self.request('POST','/api/register',json.dumps({'origin':self.origin,'demo':True}))[0],409)
+
 
 
 if __name__ == '__main__':

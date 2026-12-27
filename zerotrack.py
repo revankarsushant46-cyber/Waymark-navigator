@@ -1,7 +1,6 @@
 """
-ZeroTrack Analytics - The Ultimate Hackathon Final Build
-Zero Dependencies. Standard Library Only. Built with Python & Vanilla JS.
-Features: ML Bot Detection, Server Analytics, Cookieless Tracking, Custom SVG Engine
+ZeroTrack Analytics — standard-library analytics prototype.
+Server-side account ownership, SQLite persistence, heuristic scoring and SVG charts.
 """
 
 import sqlite3
@@ -11,12 +10,18 @@ import time
 import random
 import math
 import uuid
+import os
+import secrets
+from http.cookies import SimpleCookie, CookieError
+from zt_security import (COOKIE_NAME, SESSION_LIFETIME, normalize_origin, normalize_email,
+                         make_password, verify_password, session_digest, pseudonym)
 from html import escape
 from datetime import datetime, timedelta
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs, urlencode
 
-DB_FILE = "analytics.db"
+DB_FILE = os.environ.get("ZT_DATABASE", "analytics.db")
+PUBLIC_ORIGIN = os.environ.get("ZT_PUBLIC_ORIGIN")
 
 # ==========================================
 # 1. MACHINE LEARNING ENGINE (Naive Bayes)
@@ -36,10 +41,21 @@ class BotDetector:
         return coeff * math.exp(-((x - mean) ** 2) / (2.0 * var))
 
     def predict_bot_probability(self, load_time, interactions):
-        h_score = self.priors['human'] * self._gaussian_pdf(load_time, *self.models['human']['load_time']) * self._gaussian_pdf(interactions, *self.models['human']['interactions'])
-        b_score = self.priors['bot'] * self._gaussian_pdf(load_time, *self.models['bot']['load_time']) * self._gaussian_pdf(interactions, *self.models['bot']['interactions'])
-        total = h_score + b_score
-        return b_score / total if total > 0 else 0.0
+        # Compute log-likelihoods to avoid raw-density underflow at large inputs.
+        def score(label):
+            total = math.log(self.priors[label])
+            for feature, value in (("load_time", load_time), ("interactions", interactions)):
+                if value is None:
+                    continue
+                mean, var = self.models[label][feature]
+                total += -0.5 * (math.log(2 * math.pi * var) + (value - mean) ** 2 / var)
+            return total
+        diff = score("human") - score("bot")
+        if diff >= 0:
+            exp = math.exp(-diff)
+            return exp / (1 + exp)
+        return 1 / (1 + math.exp(diff))
+
 
 detector = BotDetector()
 
@@ -51,6 +67,21 @@ def init_db():
     with sqlite3.connect(DB_FILE) as conn:
         conn.execute("CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY, name TEXT)")
         conn.execute("CREATE TABLE IF NOT EXISTS sites (id TEXT PRIMARY KEY, account_id TEXT, domain TEXT)")
+        # Preserve pre-authentication records, but never grant implicit ownership.
+        existing = {row[1] for row in conn.execute("PRAGMA table_info(sites)")}
+        for name, ddl in (("mode", "TEXT NOT NULL DEFAULT 'legacy'"), ("origin", "TEXT"), ("pseudonym_key", "TEXT")):
+            if name not in existing:
+                conn.execute(f"ALTER TABLE sites ADD COLUMN {name} {ddl}")
+        conn.execute("""CREATE TABLE IF NOT EXISTS credentials (
+            account_id TEXT PRIMARY KEY REFERENCES accounts(id),
+            email TEXT NOT NULL UNIQUE, salt TEXT NOT NULL, digest TEXT NOT NULL
+        )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS sessions (
+            token_hash TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES credentials(account_id),
+            expires_at INTEGER NOT NULL
+        )""")
+        conn.execute("CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at)")
+        conn.execute("CREATE INDEX IF NOT EXISTS sites_owner ON sites(account_id)")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS pageviews (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -67,42 +98,49 @@ def init_db():
                 session_hash TEXT NOT NULL
             )
         """)
+        conn.execute("CREATE INDEX IF NOT EXISTS pageviews_site_time ON pageviews(site_id, timestamp)")
 
-def auto_seed_traffic(site_id):
-    with sqlite3.connect(DB_FILE) as conn:
-        # 1. Seed regular traffic
-        for days_ago in range(30):
-            base_ts = int(time.time()) - (days_ago * 86400)
-            views = random.randint(50, 200) + int(((30 - days_ago) * 1.8) ** 2)
+
+def auto_seed_traffic(site_id, conn=None):
+    if conn is None:
+        with sqlite3.connect(DB_FILE) as own:
+            return auto_seed_traffic(site_id, own)
+    # Synthetic data is inserted only into explicitly marked demo sites.
+    if conn.execute("SELECT mode FROM sites WHERE id=?", (site_id,)).fetchone() != ("demo",):
+        raise ValueError("Demo site required")
+    # 1. Seed regular traffic
+    for days_ago in range(30):
+        base_ts = int(time.time()) - (days_ago * 86400)
+        views = random.randint(50, 200) + int(((30 - days_ago) * 1.8) ** 2)
+        
+        for _ in range(views):
+            ts = base_ts - random.randint(0, 80000)
+            path = random.choice(["/", "/pricing", "/docs", "/features", "/api/v1"])
+            ua = random.choice(["Windows", "macOS", "iOS", "Android", "Linux"])
+            device = "Mobile" if ua in ["iOS", "Android"] else "Desktop"
+            utm = random.choice(["Direct", "Direct", "Twitter", "Google", "Newsletter"])
             
-            for _ in range(views):
-                ts = base_ts - random.randint(0, 80000)
-                path = random.choice(["/", "/pricing", "/docs", "/features", "/api/v1"])
-                ua = random.choice(["Windows", "macOS", "iOS", "Android", "Linux"])
-                device = "Mobile" if ua in ["iOS", "Android"] else "Desktop"
-                utm = random.choice(["Direct", "Direct", "Twitter", "Google", "Newsletter"])
-                
-                load_time = random.randint(400, 2500)
-                interactions = random.randint(2, 35)
-                
-                bot_prob = detector.predict_bot_probability(load_time, interactions)
-                raw_hash = f"{random.random()}-{ts}".encode('utf-8')
-                session = hashlib.sha256(raw_hash).hexdigest()[:8]
-                duration = f"{random.randint(0, 5)}m {random.randint(10, 59)}s"
-                
-                conn.execute(
-                    "INSERT INTO pageviews (timestamp, site_id, path, device_type, os_type, utm_source, load_time, interactions, bot_prob, duration, session_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (ts, site_id, path, device, f"Browser · {ua}", utm, load_time, interactions, bot_prob, duration, session)
-                )
-
-        # 2. Force 2 malicious bots right now so they appear instantly on the dashboard feed
-        for i in range(2):
-            ts = int(time.time()) - random.randint(5, 30)
-            session = hashlib.sha256(f"bot-{i}-{ts}".encode('utf-8')).hexdigest()[:8]
+            load_time = random.randint(400, 2500)
+            interactions = random.randint(2, 35)
+            
+            bot_prob = detector.predict_bot_probability(load_time, interactions)
+            raw_hash = f"{random.random()}-{ts}".encode('utf-8')
+            session = hashlib.sha256(raw_hash).hexdigest()[:8]
+            duration = f"{random.randint(0, 5)}m {random.randint(10, 59)}s"
+            
             conn.execute(
                 "INSERT INTO pageviews (timestamp, site_id, path, device_type, os_type, utm_source, load_time, interactions, bot_prob, duration, session_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (ts, site_id, "/wp-admin/login", "Desktop", "HeadlessChrome", "Botnet", random.randint(10, 50), 0, 0.99, "0m 0s", session)
+                (ts, site_id, path, device, f"Browser · {ua}", utm, load_time, interactions, bot_prob, duration, session)
             )
+
+    # 2. Force 2 malicious bots right now so they appear instantly on the dashboard feed
+    for i in range(2):
+        ts = int(time.time()) - random.randint(5, 30)
+        session = hashlib.sha256(f"bot-{i}-{ts}".encode('utf-8')).hexdigest()[:8]
+        conn.execute(
+            "INSERT INTO pageviews (timestamp, site_id, path, device_type, os_type, utm_source, load_time, interactions, bot_prob, duration, session_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (ts, site_id, "/wp-admin/login", "Desktop", "HeadlessChrome", "Botnet", random.randint(10, 50), 0, 0.99, "0m 0s", session)
+        )
 
 # ==========================================
 # 3. SVG ENGINE & CSS
@@ -178,18 +216,18 @@ footer {{ background: #070b12; padding: 5rem 3rem 2rem 3rem; text-align: left; c
     
     <div class="hero">
         <h1 class="title">Analytics without the<br><span class="highlight">baggage.</span></h1>
-        <p class="subtitle">Understand your users without cookies, consent banners, or creepy fingerprints. Natively powered by machine learning.</p>
+        <p class="subtitle">Explore cookieless analytics with lightweight, heuristic bot scoring and separately labeled demo data.</p>
         <div style="display: flex; gap: 1rem;">
             <a href="#" onclick="handleStartNow(event)" class="btn-blue" style="font-size: 1.1rem;">Start Now &rarr;</a>
             <a href="#preview-section" class="btn-dark" style="font-size: 1.1rem;">▶ See how it works</a>
         </div>
-        <div class="script-box"><div class="blurred-text">&lt;script src="https://zerotrack.io/v1.js" data-site="your_domain"&gt;&lt;/script&gt;<br><br>// Instantly deploy cookieless tracking.</div>
+        <div class="script-box"><div class="blurred-text">&lt;script src="YOUR_COLLECTOR/track.js" data-site="your_site_id"&gt;&lt;/script&gt;<br><br>// Instantly deploy cookieless tracking.</div>
         <button class="reveal-btn" onclick="handleStartNow(event)">Reveal Script</button></div>
     </div>
 
     <div id="preview-section" style="padding: 4rem 2rem; background: #0f172a; text-align: center; border-top: 1px solid #1e293b;">
         <h2 style="font-size: 2.5rem; margin-bottom: 1rem;">Beautiful, actionable insights.</h2>
-        <p style="color: #94a3b8; margin-bottom: 3rem;">Everything you need to know, built natively without charting libraries.</p>
+        <p style="color: #94a3b8; margin-bottom: 3rem;">Illustrative demo, not actual traffic. Charts are rendered without external charting libraries.</p>
         <div class="mockup-window">
             <div style="display:flex; justify-content:space-between; margin-bottom: 2rem;">
                 <div style="background: #111827; padding: 8px 16px; border-radius: 8px; border: 1px solid #1f2937; font-weight: bold; display: flex; align-items: center; gap: 8px;">
@@ -199,7 +237,7 @@ footer {{ background: #070b12; padding: 5rem 3rem 2rem 3rem; text-align: left; c
             <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 1.5rem; text-align:left;">
                 <div>
                     <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 1.5rem; margin-bottom: 1.5rem;">
-                        <div class="mock-card"><div style="color: #64748b; font-size: 0.85rem; margin-bottom: 0.5rem;">Unique visitors</div><div style="font-size: 2rem; font-weight: 700;">24,891</div></div>
+                        <div class="mock-card"><div style="color: #64748b; font-size: 0.85rem; margin-bottom: 0.5rem;">Daily visitor IDs</div><div style="font-size: 2rem; font-weight: 700;">24,891</div></div>
                         <div class="mock-card"><div style="color: #64748b; font-size: 0.85rem; margin-bottom: 0.5rem;">Page views</div><div style="font-size: 2rem; font-weight: 700;">68,204</div></div>
                         <div class="mock-card"><div style="color: #64748b; font-size: 0.85rem; margin-bottom: 0.5rem;">Avg. Load Time</div><div style="font-size: 2rem; font-weight: 700;">342 ms</div></div>
                     </div>
@@ -212,7 +250,7 @@ footer {{ background: #070b12; padding: 5rem 3rem 2rem 3rem; text-align: left; c
                     </div>
                 </div>
                 <div style="display: flex; flex-direction: column; gap: 1.5rem;">
-                    <div class="mock-card"><h3 style="margin-top:0;">Live visitors <span style="color:#10b981; float:right;">((•)) LIVE</span></h3><h2 style="font-size: 2.5rem; margin: 0;">38</h2><span style="color:#64748b;">right now</span></div>
+                    <div class="mock-card"><h3 style="margin-top:0;">Estimated active visitors <span style="color:#10b981; float:right;">((•)) DEMO</span></h3><h2 style="font-size: 2.5rem; margin: 0;">38</h2><span style="color:#64748b;">illustration</span></div>
                     <div class="mock-card" style="flex-grow: 1;"><h3 style="margin-top:0;">Top Sources</h3>
                         <div style="display:flex; justify-content:space-between; padding: 10px 0; border-bottom: 1px solid #1f2937;"><span style="color:#cbd5e1;">Twitter</span><b>1,402</b></div>
                         <div style="display:flex; justify-content:space-between; padding: 10px 0; border-bottom: 1px solid #1f2937;"><span style="color:#cbd5e1;">Direct</span><b>844</b></div>
@@ -222,8 +260,8 @@ footer {{ background: #070b12; padding: 5rem 3rem 2rem 3rem; text-align: left; c
         </div>
         
         <div style="margin-top: 8rem;">
-            <h2 style="font-size: 3.5rem; font-weight: 900; line-height: 1.1; margin-bottom: 1.5rem; background: linear-gradient(to right, #f43f5e, #fbbf24); -webkit-background-clip: text; color: transparent;">Weaponized Machine Learning.</h2>
-            <p style="color: #94a3b8; font-size: 1.25rem; max-width: 650px; margin: 0 auto;">ZeroTrack continuously evaluates interaction velocity and DOM load-times against Gaussian distributions to block scrapers, detect DDoS botnets, and output live server health diagnostics.</p>
+            <h2 style="font-size: 3.5rem; font-weight: 900; line-height: 1.1; margin-bottom: 1.5rem; background: linear-gradient(to right, #f43f5e, #fbbf24); -webkit-background-clip: text; color: transparent;">Transparent heuristic scoring.</h2>
+            <p style="color: #94a3b8; font-size: 1.25rem; max-width: 650px; margin: 0 auto;">ZeroTrack compares interaction counts and available navigation timing with hand-selected Gaussian distributions to flag likely bots. Scores are illustrative, not validated detection or blocking.</p>
         </div>
     </div>
     
@@ -252,23 +290,13 @@ footer {{ background: #070b12; padding: 5rem 3rem 2rem 3rem; text-align: left; c
     </footer>
     
     <script>
-        const user = localStorage.getItem('zt_user');
-        if (user) {{
-            document.getElementById('auth-container').innerHTML = `
-                <div style="display: flex; align-items: center; gap: 15px;">
-                    <div style="display: flex; align-items: center; gap: 10px; background: #1e293b; padding: 4px 16px 4px 4px; border-radius: 30px; font-weight: bold; border: 1px solid #334155;">
-                        <div style="width: 32px; height: 32px; background: #00a5ff; border-radius: 50%; position: relative; overflow: hidden; display: flex; justify-content: center; align-items: flex-end;">
-                            <div style="width: 14px; height: 14px; background: white; border-radius: 50%; position: absolute; top: 4px;"></div>
-                            <div style="width: 24px; height: 12px; background: white; border-radius: 12px 12px 0 0; position: absolute; bottom: 0;"></div>
-                        </div>
-                        ${{user}}
-                    </div>
-                    <button onclick="logout()" style="background: transparent; color: #ef4444; border: none; font-weight: bold; cursor: pointer;">Logout</button>
-                </div>
-            `;
-        }}
-        function handleStartNow(e) {{ e.preventDefault(); window.location.href = user ? '/onboarding' : '/auth?redirect=onboarding'; }}
-        function logout() {{ localStorage.removeItem('zt_user'); window.location.reload(); }}
+        function handleStartNow(e) {{ e.preventDefault(); window.location.href = '/onboarding'; }}
+        fetch('/api/sites').then(response => {{
+            if(!response.ok) return;
+            const container = document.getElementById('auth-container');
+            const link = document.createElement('a'); link.href = '/sites'; link.textContent = 'My sites'; link.className = 'btn-dark';
+            container.replaceChildren(link);
+        }}).catch(() => {{}});
     </script>
 </body></html>"""
 
@@ -284,30 +312,32 @@ input {{ width: 100%; padding: 12px; background: #1f2937; border: 1px solid #374
     <div class="auth-box">
         <div class="tabs"><div class="tab active" id="tab-login" onclick="setMode('login')">Login</div><div class="tab" id="tab-signup" onclick="setMode('signup')">Sign Up</div></div>
         <input type="email" id="email" placeholder="name@company.com">
-        <input type="password" placeholder="Password">
+        <input type="password" id="password" placeholder="Password (12–128 characters)">
         <input type="password" id="confirm" placeholder="Confirm Password" style="display: none;">
         <button class="btn-blue" style="width:100%" onclick="processAuth()"><span id="btnText">Sign In</span><div class="loader" id="loader"></div></button>
         <div style="text-align: center; margin-bottom: 1rem;" id="toggle-text"><span style="color: #94a3b8; font-size: 0.9rem;">New user?</span> <a class="link" onclick="setMode('signup')">Create an account</a></div>
     </div>
     <script>
-        const urlParams = new URLSearchParams(window.location.search);
+        let authMode = 'login';
         function setMode(mode) {{
+            authMode = mode;
             document.getElementById('tab-login').className = mode === 'login' ? 'tab active' : 'tab';
             document.getElementById('tab-signup').className = mode === 'signup' ? 'tab active' : 'tab';
             document.getElementById('confirm').style.display = mode === 'signup' ? 'block' : 'none';
             document.getElementById('btnText').innerText = mode === 'signup' ? 'Create Account' : 'Sign In';
             document.getElementById('toggle-text').innerHTML = mode === 'signup' ? '<span style="color: #94a3b8; font-size: 0.9rem;">Already have an account?</span> <a class="link" onclick="setMode(\\'login\\')">Sign in</a>' : '<span style="color: #94a3b8; font-size: 0.9rem;">New user?</span> <a class="link" onclick="setMode(\\'signup\\')">Create an account</a>';
         }}
-        function processAuth() {{
+        async function processAuth() {{
             const email = document.getElementById('email').value;
-            if(!email) return alert('Enter email');
-            document.getElementById('btnText').style.display = 'none';
-            document.getElementById('loader').style.display = 'block';
-            setTimeout(() => {{
-                localStorage.setItem('zt_user', email.split('@')[0]);
-                const redir = urlParams.get('redirect');
-                window.location.href = redir ? '/' + redir : '/';
-            }}, 1000);
+            const password = document.getElementById('password').value;
+            if(!email || password.length < 12) return alert('Enter email and a password of at least 12 characters.');
+            if(authMode === 'signup' && password !== document.getElementById('confirm').value) return alert('Passwords differ.');
+            const button = document.querySelector('.auth-box button'); button.disabled = true;
+            try {{
+                const res = await fetch('/api/' + authMode, {{method:'POST', headers:{{'Content-Type':'application/json'}}, body:JSON.stringify({{email,password}})}});
+                if(!res.ok) throw new Error(authMode === 'login' ? 'Unable to sign in. Check your credentials.' : 'Unable to create account.');
+                window.location.href = '/sites';
+            }} catch(error) {{ alert(error.message); }} finally {{ button.disabled = false; }}
         }}
     </script>
 </body></html>"""
@@ -324,8 +354,9 @@ input {{ width: 100%; padding: 12px; background: #1f2937; border: 1px solid #374
     </div>
     <div class="box" id="step1">
         <h2 style="margin-top:0;">Add your website</h2>
-        <p style="color:#94a3b8;">Enter your domain to generate your unique tracking script.</p>
-        <input type="text" id="domain" placeholder="e.g., acme.com">
+        <p style="color:#94a3b8;">Add an exact website origin (scheme, host and optional port), or create an isolated fictional demo.</p>
+        <input type="text" id="domain" placeholder="https://example.test">
+        <label style="display:block;margin-bottom:1rem;color:#94a3b8;"><input type="checkbox" id="demo" style="width:auto;margin:0 8px 0 0;"> Create synthetic demo instead of live collection</label>
         <button class="btn-blue" style="width:100%" id="submitBtn" onclick="generateScript()">Generate Script &rarr;</button>
         <div id="loadingWrap" style="display:none; text-align:center; margin-top:1rem;"><div class="loader" style="display:block;"></div><p style="color: #00a5ff; font-size: 0.9rem;">Provisioning analytics backend...</p></div>
     </div>
@@ -342,26 +373,27 @@ input {{ width: 100%; padding: 12px; background: #1f2937; border: 1px solid #374
             <li>Paste it exactly before the closing <code>&lt;/head&gt;</code> tag.</li>
         </ol>
         
-        <p style="color:#94a3b8; font-size: 0.85rem; text-align:center;">We've auto-seeded your database with fake traffic so you can preview the UI.</p>
+        <p id="modeNotice" style="color:#94a3b8; font-size: 0.85rem; text-align:center;"></p>
         <button class="btn-blue" style="width:100%" id="dashBtn">Open Dashboard</button>
     </div>
     
     <script>
-        function logout() {{ localStorage.removeItem('zt_user'); window.location.href='/'; }}
+        async function logout() {{ const res = await fetch('/api/logout', {{method:'POST',headers:{{'Content-Type':'application/json'}},body:'{{}}'}}); if(res.ok) window.location.href='/'; }}
         async function generateScript() {{
-            const domain = document.getElementById('domain').value;
-            if(!domain) return alert("Enter domain");
-            document.getElementById('submitBtn').style.display = 'none';
-            document.getElementById('loadingWrap').style.display = 'block';
-            const res = await fetch('/api/register', {{ method: 'POST', body: JSON.stringify({{ domain: domain }}) }});
-            const data = await res.json();
-            setTimeout(() => {{
-                document.getElementById('step1').style.display = 'none';
-                document.getElementById('step2').style.display = 'block';
-                document.getElementById('displayDomain').innerText = domain;
-                document.getElementById('scriptOutput').innerText = `<script src="http://127.0.0.1:8081/track.js" data-site="${{data.site_id}}"><\\/script>`;
-                document.getElementById('dashBtn').onclick = () => window.location.href = '/dashboard?site=' + data.site_id;
-            }}, 2000);
+            const origin = document.getElementById('domain').value;
+            const demo = document.getElementById('demo').checked;
+            const button = document.getElementById('submitBtn'); button.disabled = true;
+            try {{
+                const res = await fetch('/api/register', {{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{origin, demo}})}});
+                if(!res.ok) throw new Error('Unable to add site. Enter a valid origin.');
+                const data = await res.json();
+                document.getElementById('step1').style.display='none';
+                document.getElementById('step2').style.display='block';
+                document.getElementById('displayDomain').textContent = data.origin;
+                document.getElementById('scriptOutput').textContent = demo ? 'Demo — collection disabled' : '<script src="' + data.script_url + '" data-site="' + data.site_id + '"><\\/script>';
+                document.getElementById('modeNotice').textContent = demo ? 'Synthetic traffic only. No live collection.' : 'Starts empty. Events accepted only from this configured origin.';
+                document.getElementById('dashBtn').onclick = () => window.location.href = '/dashboard?site=' + encodeURIComponent(data.site_id);
+            }} catch(error) {{ alert(error.message); }} finally {{button.disabled=false;}}
         }}
     </script>
 </body></html>"""
@@ -369,9 +401,10 @@ input {{ width: 100%; padding: 12px; background: #1f2937; border: 1px solid #374
 def get_dashboard_html(site_id, days_filter=30):
     with sqlite3.connect(DB_FILE) as conn:
         cur = conn.cursor()
-        cur.execute("SELECT domain FROM sites WHERE id=?", (site_id,))
+        cur.execute("SELECT domain, mode FROM sites WHERE id=?", (site_id,))
         row = cur.fetchone()
         domain = escape(row[0] if row else "unknown.com")
+        mode_label = "Synthetic demo" if row and row[1] == "demo" else "Live collection"
         
         # Use one snapshot and local-calendar boundaries for the selected range.
         # The chart's day buckets and its summary cards must cover the same rows.
@@ -392,29 +425,29 @@ def get_dashboard_html(site_id, days_filter=30):
         
         five_min_ago = now - 300
         
-        # 1. Marketing Metric: Only count verified humans
+        # 1. Exclude likely bot events from this illustrative count
         cur.execute("SELECT COUNT(DISTINCT session_hash) FROM pageviews WHERE site_id=? AND timestamp BETWEEN ? AND ? AND bot_prob < 0.8", (site_id, five_min_ago, now))
         human_active_now = cur.fetchone()[0]
         
-        # 2. Infrastructure Metric: Count all incoming connections (Humans + Bots hitting the ML engine)
+        # 2. Count recent pseudonyms, not network connections
         cur.execute("SELECT COUNT(DISTINCT session_hash) FROM pageviews WHERE site_id=? AND timestamp BETWEEN ? AND ?", (site_id, five_min_ago, now))
         total_connections = cur.fetchone()[0]
         
-        max_capacity = 500 # Lowered threshold so the attack triggers RED
+        max_capacity = 500 # Illustrative activity threshold, not actual infrastructure capacity
         usage_pct = min(100, (total_connections / max_capacity) * 100)
         
         if usage_pct < 70:
-            bar_color, alert_color, alert_text = "#10b981", "#10b981", "Server Health: Optimal. No scaling needed."
+            bar_color, alert_color, alert_text = "#10b981", "#10b981", "Illustrative activity below threshold; not a server-health measurement."
         elif usage_pct < 95:
-            bar_color, alert_color, alert_text = "#f59e0b", "#f59e0b", "Warning: Traffic surge detected. Monitor resources."
+            bar_color, alert_color, alert_text = "#f59e0b", "#f59e0b", "Illustrative activity near threshold."
         else:
-            bar_color, alert_color, alert_text = "#ef4444", "#ef4444", "CRITICAL: DDoS Botnet detected. Scaling recommended."
+            bar_color, alert_color, alert_text = "#ef4444", "#ef4444", "Illustrative activity above threshold; no DDoS determination."
         
         server_ui = f"""
         <div class="card" style="margin-bottom: 1.5rem; background: rgba(30, 41, 59, 0.5); border-color: {alert_color}40;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
-                <h4 style="margin: 0; color: white;">Server Capacity vs Active Traffic</h4>
-                <span style="font-size: 0.85rem; color: #94a3b8; font-weight:bold;">{total_connections} / {max_capacity} Connections</span>
+                <h4 style="margin: 0; color: white;">Illustrative activity vs reference threshold</h4>
+                <span style="font-size: 0.85rem; color: #94a3b8; font-weight:bold;">{total_connections} / {max_capacity} Visitor IDs</span>
             </div>
             <div style="width: 100%; background: #0f172a; height: 8px; border-radius: 4px; overflow: hidden; margin-bottom: 0.5rem;">
                 <div style="width: {usage_pct}%; background: {bar_color}; height: 100%; transition: 0.5s;"></div>
@@ -436,7 +469,7 @@ def get_dashboard_html(site_id, days_filter=30):
     recent_rows = ""
     for v in recent_visitors:
         is_bot = v[5] >= 0.8
-        status = "<span class='status-badge' style='color:#ef4444; background: rgba(239, 68, 68, 0.1); border-color: rgba(239, 68, 68, 0.2);'>Bot (ML Block)</span>" if is_bot else "<span class='status-badge'>Human</span>"
+        status = "<span class='status-badge' style='color:#ef4444; background: rgba(239, 68, 68, 0.1); border-color: rgba(239, 68, 68, 0.2);'>Likely bot</span>" if is_bot else "<span class='status-badge'>Likely human</span>"
         time_str = datetime.fromtimestamp(v[4]).strftime('%H:%M:%S')
         recent_rows += f"<tr><td style='color:#cbd5e1; font-family:monospace;'>{escape(str(v[0]))}</td><td style='color:#94a3b8;'>{escape(str(v[1]))}</td><td>{escape(str(v[2]))}</td><td>{escape(str(v[3]))}</td><td style='color:#64748b;'>{time_str}</td><td>{status}</td></tr>"
     
@@ -464,21 +497,22 @@ def get_dashboard_html(site_id, days_filter=30):
     @keyframes slideReveal {{ to {{ clip-path: inset(0 0 0 0); }} }}
     </style></head><body>
     <div class="header">
-        <div class="site-selector"><div class="dot"></div> {domain}</div>
+        <div class="site-selector"><div class="dot"></div> {domain} <span style="color:#94a3b8;font-size:.8rem;">{mode_label}</span></div>
         <div style="display: flex; gap: 1rem; align-items: center;">
+            <a class="toggle-btn" href="/sites">My sites</a>
             <div>
                 <button {btn_7} onclick="window.location.href='/dashboard?{site_query}&amp;days=7'">7 days</button>
                 <button {btn_30} onclick="window.location.href='/dashboard?{site_query}&amp;days=30'">30 days</button>
             </div>
-            <button onclick="localStorage.removeItem('zt_user'); window.location.href='/';" style="background: transparent; color: #ef4444; border: none; font-weight: bold; cursor: pointer; margin-left: 1rem;">Logout</button>
+            <button onclick="fetch('/api/logout', {{method:'POST',headers:{{'Content-Type':'application/json'}},body:'{{}}'}}).then(r=>{{if(r.ok)window.location.href='/'}})" style="background: transparent; color: #ef4444; border: none; font-weight: bold; cursor: pointer; margin-left: 1rem;">Logout</button>
         </div>
     </div>
     <div class="layout">
         <div>
             {server_ui}
             <div class="grid-3">
-                <div class="card"><div class="metric-title">Unique visitors</div><div class="metric-val">{(unique_visitors or 0):,}</div></div>
-                <div class="card"><div class="metric-title">Bots Blocked (ML)</div><div class="metric-val" style="color:#ef4444;">{(bot_blocks or 0):,}</div></div>
+                <div class="card"><div class="metric-title">Daily visitor IDs</div><div class="metric-val">{(unique_visitors or 0):,}</div></div>
+                <div class="card"><div class="metric-title">Likely bots (heuristic)</div><div class="metric-val" style="color:#ef4444;">{(bot_blocks or 0):,}</div></div>
                 <div class="card"><div class="metric-title">Avg. Load Time</div><div class="metric-val">{avg_load_str}</div></div>
             </div>
             <div class="card" style="margin-bottom: 1.5rem;">{svg_chart}</div>
@@ -490,7 +524,7 @@ def get_dashboard_html(site_id, days_filter=30):
         <div style="display: flex; flex-direction: column; gap: 1.5rem;">
             <div class="card" style="flex-grow: 1; text-align:center; display:flex; flex-direction:column; justify-content:center;">
                 <h3 style="margin-top:0; color:#64748b;">Live visitors <span style="color:#10b981; float:right;">((•))</span></h3>
-                <h2 style="font-size: 4rem; margin: 1rem 0;">{human_active_now}</h2><span style="color:#64748b; font-weight:bold;">ACTIVE RIGHT NOW</span>
+                <h2 style="font-size: 4rem; margin: 1rem 0;">{human_active_now}</h2><span style="color:#64748b; font-weight:bold;">LAST 5 MINUTES</span>
             </div>
         </div>
     </div>
@@ -502,148 +536,361 @@ def get_dashboard_html(site_id, days_filter=30):
 
 TRACKER_JS = """
 (function() {
+    // Save currentScript synchronously; it is null in asynchronous callbacks.
+    var script = document.currentScript;
+    if (!script) return;
+    var site = script.getAttribute('data-site');
+    if (!site) return;
+    var endpoint = new URL('/api/track', script.src).href;
     var interactions = 0;
     window.addEventListener('scroll', () => interactions++, {passive: true});
-    window.addEventListener('mousemove', () => { if(Math.random() < 0.1) interactions++; }, {passive: true});
-    window.addEventListener('load', () => {
-        setTimeout(() => {
-            var s = document.currentScript;
-            var site = s ? s.getAttribute('data-site') : 'default';
-            var p = window.performance ? window.performance.timing : null;
-            var loadTime = p ? (p.domContentLoadedEventEnd - p.navigationStart) : 0;
-            var urlParams = new URLSearchParams(window.location.search);
-            var payload = {
+    window.addEventListener('click', () => interactions++, {passive: true});
+    function send() {
+        setTimeout(function() {
+            var timing = performance.getEntriesByType('navigation')[0];
+            var loadTime = timing && timing.domContentLoadedEventEnd > 0
+                ? Math.round(timing.domContentLoadedEventEnd) : null;
+            var params = new URLSearchParams(window.location.search);
+            var body = JSON.stringify({
                 path: window.location.pathname || '/',
                 site_id: site,
-                load_time: loadTime > 0 ? loadTime : null,
+                load_time: loadTime,
                 interactions: interactions,
-                utm_source: urlParams.get('utm_source') || 'Direct'
-            };
-            if (navigator.sendBeacon) navigator.sendBeacon('http://127.0.0.1:8081/api/track', JSON.stringify(payload));
-        }, 1000); 
-    });
+                utm_source: (params.get('utm_source') || 'Direct').slice(0,128)
+            });
+            // Simple CORS request. No application cookies or credentials are sent.
+            fetch(endpoint, {method:'POST', body:body, headers:{'Content-Type':'text/plain'},
+                credentials:'omit', keepalive:true}).catch(function() {});
+        }, 1000);
+    }
+    if(document.readyState === 'complete') send();
+    else window.addEventListener('load', send, {once:true});
 })();
 """
 
+
+def _strict_object(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError("Duplicate key")
+        obj[key] = value
+    return obj
+
+
+def _reject_constant(_value):
+    raise ValueError("Non-finite JSON number")
+
+
 class ZeroTrackHandler(BaseHTTPRequestHandler):
-    def _send_html(self, html):
-        self.send_response(200)
-        self.send_header('Content-Type', 'text/html; charset=utf-8')
+    def setup(self):
+        super().setup()
+        # Bound a single slow request on the development server.
+        self.connection.settimeout(10)
+
+    def _public_origin(self):
+        if PUBLIC_ORIGIN:
+            return normalize_origin(PUBLIC_ORIGIN)
+        return f"http://127.0.0.1:{self.server.server_port}"
+
+    def _trusted_host(self):
+        # A fixed public origin, never generate a tracker from an arbitrary Host.
+        expected = urlparse(self._public_origin()).netloc
+        return self.headers.get("Host", "").lower() == expected
+
+    def end_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Frame-Options", "DENY")
+        super().end_headers()
+
+    def _send(self, body, status=200, kind="text/html; charset=utf-8", headers=()):
+        data = body.encode("utf-8") if isinstance(body, str) else body
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
+        for name, value in headers:
+            self.send_header(name, value)
         self.end_headers()
-        self.wfile.write(html.encode('utf-8'))
+        self.wfile.write(data)
 
-    def do_GET(self):
-        parsed = urlparse(self.path)
-        qs = parse_qs(parsed.query)
-        
-        if parsed.path == '/': self._send_html(LANDING_HTML)
-        elif parsed.path == '/auth': self._send_html(AUTH_HTML)
-        elif parsed.path == '/onboarding': self._send_html(ONBOARDING_HTML)
-        elif parsed.path == '/track.js':
-            self.send_response(200)
-            self.send_header('Content-Type', 'application/javascript')
-            self.send_header('Access-Control-Allow-Origin', '*')
-            self.end_headers()
-            self.wfile.write(TRACKER_JS.encode('utf-8'))
-        elif parsed.path == '/dashboard':
-            site_id = qs.get('site', [''])[0]
-            try:
-                days = int(qs.get('days', ['30'])[0])
-            except ValueError:
-                self.send_error(400, 'Invalid day range')
-                return
-            if days not in (7, 30) or not site_id:
-                self.send_error(400, 'Expected site ID and 7 or 30 days')
-                return
-            with sqlite3.connect(DB_FILE) as conn:
-                exists = conn.execute("SELECT 1 FROM sites WHERE id=?", (site_id,)).fetchone()
-            if not exists:
-                self.send_error(404, 'Site not found')
-                return
-            self._send_html(get_dashboard_html(site_id, days))
-        else:
-            self.send_response(404)
-            self.end_headers()
+    def _json(self, value, status=200, headers=()):
+        self._send(json.dumps(value), status, "application/json; charset=utf-8", headers)
 
-    def _read_json(self):
+    def _redirect(self, destination):
+        self._send(b"", 303, headers=(("Location", destination),))
+
+    def _read_json(self, limit=16384, media=("application/json",)):
+        if self.headers.get_content_type() not in media:
+            self.send_error(415, "Unsupported content type")
+            return None
+        # Reject ambiguous framing (BaseHTTPRequestHandler does not decode chunks).
+        lengths = self.headers.get_all("Content-Length", [])
+        if len(lengths) != 1 or self.headers.get("Transfer-Encoding") is not None:
+            self.send_error(400, "Expected one Content-Length")
+            return None
         try:
-            length = int(self.headers.get('Content-Length', 0))
-            if not 0 < length <= 65536:
-                self.send_error(413 if length > 65536 else 400, 'Invalid payload length')
+            raw_length = lengths[0]
+            if not raw_length.isascii() or not raw_length.isdecimal() or len(raw_length) > 10:
+                raise ValueError("Invalid length")
+            length = int(raw_length)
+            if not 0 < length <= limit:
+                self.send_error(413 if length > limit else 400, "Invalid payload length")
                 return None
-            payload = json.loads(self.rfile.read(length).decode('utf-8'))
+            raw = self.rfile.read(length)
+            if len(raw) != length:
+                raise ValueError("Incomplete body")
+            payload = json.loads(raw.decode("utf-8"), object_pairs_hook=_strict_object,
+                                 parse_constant=_reject_constant)
             if not isinstance(payload, dict):
-                raise ValueError('Expected object')
+                raise ValueError("Expected object")
             return payload
-        except (ValueError, UnicodeError):
-            self.send_error(400, 'Invalid JSON object')
+        except (ValueError, UnicodeError, RecursionError):
+            self.send_error(400, "Invalid JSON object")
+            return None
+        except TimeoutError:
+            self.send_error(408, "Body timed out")
             return None
 
-    def do_POST(self):
-        if self.path == '/api/register':
-            payload = self._read_json()
-            if payload is None: return
-            
-            domain = payload.get('domain', 'unknown.com')
-            if not isinstance(domain, str) or not domain.strip() or len(domain) > 253:
-                self.send_error(400, 'Invalid domain')
-                return
-            account_id = f"user_{uuid.uuid4().hex}"
-            site_id = f"site_{uuid.uuid4().hex}"
-            
-            with sqlite3.connect(DB_FILE) as conn:
-                conn.execute("INSERT INTO accounts (id, name) VALUES (?, ?)", (account_id, "User"))
-                conn.execute("INSERT INTO sites (id, account_id, domain) VALUES (?, ?, ?)", (site_id, account_id, domain))
-            
-            auto_seed_traffic(site_id)
-            self.send_response(200)
-            self.send_header('Content-Type', 'application/json')
-            self.end_headers()
-            self.wfile.write(json.dumps({"success": True, "site_id": site_id}).encode('utf-8'))
-            
-        elif self.path == '/api/track':
-            payload = self._read_json()
-            if payload is None: return
-            
-            site = payload.get('site_id', 'demo')
-            path = payload.get('path', '/')
-            utm = payload.get('utm_source', 'Direct')
-            load_time = payload.get('load_time', 0)
-            interactions = payload.get('interactions', 0)
-            ua = self.headers.get('User-Agent', '')
-            ip = self.client_address[0]
-            
-            if not all(isinstance(value, str) and len(value) <= 2048 for value in (site, path, utm)):
-                self.send_error(400, 'Invalid telemetry strings')
-                return
-            if not all(type(value) in (int, float) and 0 <= value <= 10**9 for value in (load_time, interactions)):
-                self.send_error(400, 'Invalid telemetry numbers')
-                return
-            with sqlite3.connect(DB_FILE) as conn:
-                exists = conn.execute("SELECT 1 FROM sites WHERE id=?", (site,)).fetchone()
-            if not exists:
-                self.send_error(404, 'Site not found')
-                return
-            bot_prob = detector.predict_bot_probability(load_time, interactions)
+    def _token_hash(self):
+        try:
+            cookie = SimpleCookie()
+            cookie.load(self.headers.get("Cookie", ""))
+            return session_digest(cookie[COOKIE_NAME].value) if COOKIE_NAME in cookie else None
+        except CookieError:
+            return None
 
-            daily_salt = str(int(time.time() // 86400))
-            session = hashlib.sha256(f"{ip}-{ua}-{daily_salt}".encode('utf-8')).hexdigest()[:8]
-            device = "Mobile" if any(m in ua for m in ["Mobi", "Android", "iPhone"]) else "Desktop"
-            
-            with sqlite3.connect(DB_FILE) as conn:
-                conn.execute(
-                    "INSERT INTO pageviews (timestamp, site_id, path, device_type, os_type, utm_source, load_time, interactions, bot_prob, duration, session_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (int(time.time()), site, path, device, "Other", utm, load_time, interactions, bot_prob, "", session)
-                )
-            self.send_response(200)
-            self.send_header('Access-Control-Allow-Origin', '*')
-            self.end_headers()
-            self.wfile.write(b"OK")
+    def _account(self):
+        token_hash = self._token_hash()
+        if not token_hash:
+            return None
+        with sqlite3.connect(DB_FILE) as conn:
+            row = conn.execute("SELECT account_id FROM sessions WHERE token_hash=? AND expires_at>?",
+                               (token_hash, int(time.time()))).fetchone()
+        return row[0] if row else None
+
+    def _session_cookie(self, token, lifetime):
+        secure = "; Secure" if self._public_origin().startswith("https://") else ""
+        return f"{COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={lifetime}{secure}"
+
+    def _session(self, conn, account):
+        # New sessions are opaque random bearer tokens; only a digest is stored.
+        token = secrets.token_urlsafe(32)
+        now = int(time.time())
+        conn.execute("DELETE FROM sessions WHERE expires_at<=?", (now,))
+        old = self._token_hash()
+        if old:
+            conn.execute("DELETE FROM sessions WHERE token_hash=?", (old,))
+        conn.execute("INSERT INTO sessions(token_hash, account_id, expires_at) VALUES (?,?,?)",
+                     (session_digest(token), account, now + SESSION_LIFETIME))
+        return self._session_cookie(token, SESSION_LIFETIME)
+
+    def _sites(self, account):
+        with sqlite3.connect(DB_FILE) as conn:
+            rows = conn.execute("SELECT id, domain, origin, mode FROM sites WHERE account_id=? AND mode IN ('live','demo') ORDER BY domain,id",
+                                (account,)).fetchall()
+        return [{"site_id": sid, "domain": domain, "origin": origin, "mode": mode} for sid, domain, origin, mode in rows]
+
+    def _sites_page(self, account):
+        cards = []
+        for site in self._sites(account):
+            path = "/dashboard?" + urlencode({"site": site["site_id"]})
+            label = "Synthetic demo" if site["mode"] == "demo" else "Live collection"
+            cards.append(f'<a href="{escape(path, quote=True)}" class="btn-dark" style="display:flex;justify-content:space-between;margin:.8rem 0;"><span>{escape(site["origin"])}</span><span>{label} →</span></a>')
+        rows = "".join(cards) or '<p style="color:#94a3b8;">No sites yet. Add a live origin or a separate demo.</p>'
+        return f"""<!doctype html><html lang="en"><head><meta charset="UTF-8"><title>My sites | ZeroTrack</title><style>{CSS_SHARED}</style></head><body>
+          <nav class="nav"><a href="/" class="nav-logo"><span>@</span> ZeroTrack</a>
+          <button class="btn-dark" onclick="fetch('/api/logout', {{method:'POST',headers:{{'Content-Type':'application/json'}},body:'{{}}'}}).then(r=>{{if(r.ok)window.location.href='/'}})">Sign out</button></nav>
+          <main style="max-width:760px;margin:4rem auto;padding:0 1.5rem;"><h1>My sites</h1><p>Private dashboards, scoped to your account.</p>
+          <a href="/onboarding" class="btn-blue">Add site</a>{rows}</main></body></html>"""
+
+    def do_GET(self):
+        if not self._trusted_host():
+            self.send_error(400, "Unexpected Host")
+            return
+        parsed = urlparse(self.path)
+        qs = parse_qs(parsed.query)
+        if parsed.path == "/":
+            self._send(LANDING_HTML)
+        elif parsed.path == "/auth":
+            self._send(AUTH_HTML)
+        elif parsed.path == "/track.js":
+            self._send(TRACKER_JS, kind="application/javascript; charset=utf-8",
+                       headers=(("Access-Control-Allow-Origin", "*"),))
+        elif parsed.path in ("/onboarding", "/sites", "/api/sites", "/dashboard"):
+            account = self._account()
+            if not account:
+                if parsed.path.startswith("/api/"):
+                    self._json({"error": "Authentication required"}, 401)
+                elif parsed.path == "/onboarding" or parsed.path == "/sites":
+                    self._redirect("/auth")
+                else:
+                    self.send_error(401, "Authentication required")
+                return
+            if parsed.path == "/onboarding":
+                self._send(ONBOARDING_HTML)
+            elif parsed.path == "/sites":
+                self._send(self._sites_page(account))
+            elif parsed.path == "/api/sites":
+                self._json({"sites": self._sites(account)})
+            else:
+                site_id = qs.get("site", [""])[0]
+                try:
+                    days = int(qs.get("days", ["30"])[0])
+                except ValueError:
+                    self.send_error(400, "Invalid day range")
+                    return
+                if days not in (7, 30) or not site_id:
+                    self.send_error(400, "Expected site ID and 7 or 30 days")
+                    return
+                with sqlite3.connect(DB_FILE) as conn:
+                    exists = conn.execute("SELECT 1 FROM sites WHERE id=? AND account_id=? AND mode IN ('live','demo')",
+                                          (site_id, account)).fetchone()
+                if not exists:
+                    self.send_error(404, "Site not found")
+                    return
+                self._send(get_dashboard_html(site_id, days))
         else:
             self.send_error(404)
 
-if __name__ == '__main__':
+    def do_POST(self):
+        if not self._trusted_host():
+            self.send_error(400, "Unexpected Host")
+            return
+        if self.path == "/api/track":
+            self._track()
+            return
+        if self.path not in ("/api/signup", "/api/login", "/api/logout", "/api/register"):
+            self.send_error(404)
+            return
+        # Cross-site forms cannot send application/json; browser cross-origin JSON
+        # requests require preflight, which is not supported for management endpoints.
+        origin = self.headers.get("Origin")
+        if origin is not None and origin != self._public_origin():
+            self.send_error(403, "Management origin not allowed")
+            return
+        payload = self._read_json()
+        if payload is None:
+            return
+        if self.path in ("/api/signup", "/api/login"):
+            self._auth(payload)
+            return
+        if self.path == "/api/logout":
+            token = self._token_hash()
+            with sqlite3.connect(DB_FILE) as conn:
+                if token:
+                    conn.execute("DELETE FROM sessions WHERE token_hash=?", (token,))
+            self._json({"success": True}, headers=(("Set-Cookie", self._session_cookie("", 0)),))
+            return
+        account = self._account()
+        if not account:
+            self._json({"error": "Authentication required"}, 401)
+            return
+        self._register(account, payload)
+
+    def _auth(self, payload):
+        try:
+            email = normalize_email(payload.get("email"))
+            password = payload.get("password")
+            if self.path == "/api/signup":
+                salt, digest = make_password(password)
+                account = f"user_{uuid.uuid4().hex}"
+                with sqlite3.connect(DB_FILE) as conn:
+                    conn.execute("INSERT INTO accounts(id,name) VALUES (?,?)", (account, "User"))
+                    conn.execute("INSERT INTO credentials(account_id,email,salt,digest) VALUES (?,?,?,?)",
+                                 (account, email, salt, digest))
+                    cookie = self._session(conn, account)
+            else:
+                with sqlite3.connect(DB_FILE) as conn:
+                    row = conn.execute("SELECT account_id,salt,digest FROM credentials WHERE email=?", (email,)).fetchone()
+                    # Perform the same bounded derivation on an unknown account.
+                    valid = verify_password(password, row[1] if row else "0"*32, row[2] if row else "0"*64)
+                    if not row or not valid:
+                        self._json({"error": "Invalid credentials"}, 401)
+                        return
+                    cookie = self._session(conn, row[0])
+            self._json({"success": True}, headers=(("Set-Cookie", cookie),))
+        except ValueError:
+            self._json({"error": "Invalid account credentials"}, 400)
+        except sqlite3.IntegrityError:
+            self._json({"error": "Unable to create account"}, 409)
+
+    def _register(self, account, payload):
+        try:
+            origin = normalize_origin(payload.get("origin"))
+            demo = payload.get("demo", False)
+            if type(demo) is not bool:
+                raise ValueError("Expected boolean demo")
+        except ValueError:
+            self.send_error(400, "Expected a valid origin and optional demo flag")
+            return
+        site_id = f"site_{uuid.uuid4().hex}"
+        mode = "demo" if demo else "live"
+        with sqlite3.connect(DB_FILE) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            total, demos = conn.execute("SELECT COUNT(*), COALESCE(SUM(mode='demo'),0) FROM sites WHERE account_id=?",
+                                        (account,)).fetchone()
+            if total >= 50 or (demo and demos >= 3):
+                self._json({"error": "Account site limit reached"}, 409)
+                return
+            conn.execute("INSERT INTO sites(id,account_id,domain,mode,origin,pseudonym_key) VALUES (?,?,?,?,?,?)",
+                         (site_id, account, urlparse(origin).netloc, mode, origin, secrets.token_hex(32)))
+            if demo:
+                auto_seed_traffic(site_id, conn)
+        self._json({"success": True, "site_id": site_id, "origin": origin, "mode": mode,
+                    "script_url": None if demo else self._public_origin() + "/track.js"})
+
+    def _track(self):
+        payload = self._read_json(8192, ("application/json", "text/plain"))
+        if payload is None:
+            return
+        site = payload.get("site_id")
+        path = payload.get("path", "/")
+        utm = payload.get("utm_source", "Direct")
+        load_time = payload.get("load_time")
+        interactions = payload.get("interactions", 0)
+        def valid_text(value, length):
+            if not isinstance(value, str) or not 1 <= len(value) <= length:
+                return False
+            try:
+                value.encode("utf-8")
+            except UnicodeError:
+                return False
+            return all(ord(ch) >= 32 and ord(ch) != 127 for ch in value)
+        if not (valid_text(site, 80) and valid_text(path, 2048) and valid_text(utm, 128)
+                and path.startswith("/") and "?" not in path and "#" not in path):
+            self.send_error(400, "Invalid telemetry strings")
+            return
+        if not (type(interactions) is int and 0 <= interactions <= 10**9
+                and (load_time is None or (type(load_time) is int and 0 <= load_time <= 10**9))):
+            self.send_error(400, "Invalid telemetry numbers")
+            return
+        origin = self.headers.get("Origin")
+        ua = self.headers.get("User-Agent", "")
+        now = int(time.time())
+        with sqlite3.connect(DB_FILE) as conn:
+            row = conn.execute("SELECT origin,pseudonym_key FROM sites WHERE id=? AND mode='live'", (site,)).fetchone()
+            if not row:
+                self.send_error(404, "Live site not found")
+                return
+            if origin != row[0]:
+                self.send_error(403, "Collection origin not allowed")
+                return
+            bot_prob = detector.predict_bot_probability(load_time, interactions)
+            visitor = pseudonym(row[1], self.client_address[0], ua, now)
+            device = "Mobile" if any(m in ua for m in ("Mobi", "Android", "iPhone")) else "Desktop"
+            conn.execute("INSERT INTO pageviews(timestamp,site_id,path,device_type,os_type,utm_source,load_time,interactions,bot_prob,duration,session_hash) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                         (now, site, path, device, "Other", utm, load_time, interactions, bot_prob, "", visitor))
+        # Origin is exact match to a configured live site, not a wildcard.
+        self._send(b"OK", kind="text/plain; charset=utf-8",
+                   headers=(("Access-Control-Allow-Origin", origin), ("Vary", "Origin")))
+
+
+if __name__ == "__main__":
+    if PUBLIC_ORIGIN:
+        normalize_origin(PUBLIC_ORIGIN)
     init_db()
     port = 8081
-    print(f"🚀 ZeroTrack Enterprise running on http://127.0.0.1:{port}")
-    HTTPServer(('127.0.0.1', port), ZeroTrackHandler).serve_forever()
+    print(f"ZeroTrack development server running on http://127.0.0.1:{port}")
+    HTTPServer(("127.0.0.1", port), ZeroTrackHandler).serve_forever()
