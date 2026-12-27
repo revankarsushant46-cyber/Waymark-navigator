@@ -21,6 +21,9 @@ test("actual Chromium isolated discovery, redirect graph, replay, and stop condi
   try{
     const g=await discover(await fresh(),{origin,start:"/"});
     assert.equal(g.diagnostics.status,"complete");
+    assert.equal(g.version,2);assert.ok(g.rejections.some(r=>r.reason==="OFF_ORIGIN"));assert.ok(g.rejections.some(r=>r.reason==="INTERACTION_EXCLUDED"));
+    assert.ok(g.rejections.every(r=>Object.keys(r).sort().join(",")==="count,from,reason"));
+    assert.ok(!JSON.stringify(g.rejections).includes("secret="));
     assert.deepEqual([...g.nodes].sort(),["/","/docs","/guide","/quick-start","/reference","/tutorial"]);
     assert.deepEqual(g.edges.find(e=>e.href==="/old-guide").redirects,["/moved-guide","/guide"]);
     assert.ok(g.edges.some(e=>e.from==="/tutorial"&&e.to==="/docs"));
@@ -142,7 +145,19 @@ test("real workspace import, graph selection, route export and small viewport",{
     await page.locator("#contingency-export").click();
     const sensitivity=JSON.parse(await readFile(await (await contingencyDownload).path(),"utf8"));
     assert.equal(sensitivity.cases.find(c=>c.path==="/docs").extraCost,1);
-    assert.ok(await page.locator("#graph .graph-node").count()===6);
+    assert.equal(await page.locator("#graph .graph-node").count(),7);
+    await page.getByText("Selected · recorded checks passed · 2 GET hops",{exact:true}).waitFor();
+    await page.getByText("Observed alternate · 3 GET hops",{exact:true}).waitFor();
+    assert.ok(await page.locator(".blocked-evidence").count()>0);
+    assert.ok(await page.locator(".unknown-evidence").count()>0);
+    await page.locator(".flag-drawer summary").click();
+    await page.getByRole("button",{name:"Flag /docs",exact:true}).click();
+    assert.equal(await page.locator("#cost").textContent(),"3");
+    await page.getByText("Excluded by your scenario / flag · 2 GET hops",{exact:true}).waitFor();
+    await page.getByRole("button",{name:"Unflag /docs",exact:true}).click();
+    assert.equal(await page.locator("#cost").textContent(),"2");
+    await page.locator(".flag-drawer summary").click();
+    assert.deepEqual(scenarioRequests,[]);
     await page.getByRole("button",{name:"Set destination",exact:true}).click();
     await page.locator("#nodes").getByRole("button",{name:"Set destination to /tutorial",exact:true}).click();
     assert.equal(await page.locator("#cost").textContent(),"3");

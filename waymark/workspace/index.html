@@ -36,13 +36,14 @@
         <button id="set-goal" aria-pressed="false">Set destination</button>
       </div>
       <div id="nodes" class="node-list" aria-label="Select a page"></div>
-      <p class="rail-note">Only verified graph nodes appear here. Select a node with the current endpoint role.</p>
+      <details class="flag-drawer"><summary>Document exclusions <span id="flag-count">0 excluded</span></summary><label class="sr-only" for="flag-filter">Filter document paths</label><input id="flag-filter" type="search" placeholder="Find path to flag"><div id="flag-list"></div><button id="clear-flags" class="minor">Clear flags</button><p>Flags exclude all dependent recorded hops until cleared.</p></details><p class="rail-note">Only verified graph nodes appear here. Select a node with the current endpoint role.</p>
     </aside>
     <section class="map pane">
-      <header class="panel-head"><div><h2>Navigation graph</h2><p>Arrows show observed link direction. Scroll the map horizontally when needed.</p></div><div class="map-count"><span id="edge-count">0 edges</span><span id="request-count">0 GETs</span></div></header>
+      <header class="panel-head"><div><h2>Route evidence map</h2><p>Separate recorded routes and redirects. Scroll each lane horizontally when needed.</p></div><div class="map-count"><span id="edge-count">0 edges</span><span id="request-count">0 GETs</span></div></header>
       <div class="tracebar"><button class="minor" id="trace" disabled>Trace route search</button><span id="trace-status" role="status">Actual settled-node and edge-relaxation sequence.</span></div>
-      <div id="map-scroll" class="canvas"><svg id="graph" aria-label="Directed graph of verified pages" role="img"></svg></div>
-      <div class="legend"><span><i class="line selected"></i> Planned route</span><span><i class="line"></i> Other verified edge</span><span><i class="dot"></i> Verified page</span></div>
+      <div id="map-scroll" class="canvas"><svg id="graph" aria-label="Directed lanes of observed routes and redirect hops" role="img"></svg></div>
+      <div class="legend"><span><i class="line selected"></i> Selected, recorded checks passed</span><span><i class="line"></i> Observed alternate</span><span><i class="line rejected"></i> Excluded by your flag</span></div>
+      <div class="evidence-area"><h2>Rejected / unknown branches</h2><p>Red means rejected by configured checks, not a malware verdict. Missing observations stay neutral. Raw rejected URLs are never displayed.</p><div id="rejections"></div></div>
     </section>
     <aside class="inspector pane">
       <h2>Route plan</h2>
@@ -68,7 +69,7 @@
   <div class="audit-actions"><button id="audit-plan" class="minor" disabled>Select candidate</button><button id="audit-export" class="minor" disabled>Export audit JSON</button></div>
   <p class="hint">Missing evidence is inconclusive, not proof of deletion. Discovery and replay require the local CLI; Blood Browser is not integrated.</p>
 </section>
-<footer class="footer"><span>v0.6.1 · numeric-loopback owned fixtures only</span><span>Extension: explicit tab inspection • CLI: owned loopback discovery/replay • No remote crawler</span></footer>
+<footer class="footer"><span>v0.7 · numeric-loopback owned fixtures only</span><span>Extension: explicit tab inspection • CLI: owned loopback discovery/replay • No remote crawler</span></footer>
 </main>
 <script type="module" src="/workspace/app.mjs"></script>
 </body></html>

@@ -225,3 +225,36 @@ test("studio validates matched presets and bounds flags/history; trace is actual
     assert.equal(x.cost,frame.cost+edge.cost);
   }
 });
+
+test("Yen lanes match independent exhaustive loopless route oracle and exclude shared redirect targets",async()=>{
+ const {routeLanes,excludedGraph}=await import("../lib/routes.mjs");
+ let seed=9157;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/2**32);
+ const signature=steps=>steps.map(x=>x.from+"\n"+x.href+"\n"+x.to).join("\n");
+ for(let i=0;i<65;i++){
+  const nodes=["/","/a","/b","/c","/d"],edges=[];
+  for(const from of nodes)for(const to of nodes)if(from!==to&&rnd()<.43){
+   edges.push(e(from,to,to));
+   if(rnd()<.5)edges.push(e(from,"/alias"+edges.length,to,rnd()<.5?["/shared",to]:[to]));
+  }
+  const g=graph(nodes,edges);
+  for(const flags of [[],["/shared"],["/b"]])for(const start of nodes)for(const goal of nodes){
+   const paths=[];
+   function visit(from,seen,steps){
+    if(flags.includes(from)||flags.includes(goal))return;
+    if(from===goal){paths.push(steps);return;}
+    for(const edge of edges)if(edge.from===from&&!seen.has(edge.to)&&![edge.href,...edge.redirects].some(p=>flags.includes(p)))visit(edge.to,new Set([...seen,edge.to]),[...steps,edge]);
+   }
+   visit(start,new Set([start]),[]);
+   const cost=steps=>steps.reduce((a,e)=>a+e.cost,0);
+   paths.sort((a,b)=>cost(a)-cost(b)||(signature(a)<signature(b)?-1:signature(a)>signature(b)?1:0));
+   assert.deepEqual(routeLanes(g,start,goal,flags).map(r=>[r.cost,signature(r.steps)]),paths.slice(0,4).map(s=>[cost(s),signature(s)]));
+  }
+ }
+ const g=fixture(),route=findRoute(g,"/","/guide"),v2={...g,version:2,rejections:[{from:"/",reason:"OFF_ORIGIN",count:1}]};
+ assert.equal(validateGraph(v2).rejections.length,1);
+ assert.throws(()=>validateGraph({...v2,rejections:[{from:"/",reason:"OFF_ORIGIN",count:1,raw:"https://example.test/?secret=synthetic"}]}));
+ assert.throws(()=>validateGraph({...v2,rejections:[{from:"/unknown",reason:"OFF_ORIGIN",count:1}]}));
+ assert.throws(()=>validateGraph({...v2,rejections:[...v2.rejections,...v2.rejections]}));
+ const {emptyStudio,updateStudio}=await import("../lib/studio.mjs");
+ assert.throws(()=>updateStudio(emptyStudio(),"saved",{id:"12345678-1234-1234-1234-123456789abc",name:"invalid",graph:g,route,flag:"clear",excludedPaths:["/docs"]},1));
+});

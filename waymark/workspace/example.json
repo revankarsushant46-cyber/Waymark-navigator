@@ -1,6 +1,6 @@
 {
   "schema": "waymark.graph",
-  "version": 1,
+  "version": 2,
   "origin": "http://127.0.0.1:4180",
   "entry": "/",
   "nodes": [
@@ -76,6 +76,28 @@
     "status": "complete",
     "reason": "NONE",
     "requests": 8,
-    "skipped": 2
-  }
+    "skipped": 5
+  },
+  "rejections": [
+    {
+      "from": "/",
+      "reason": "INTERACTION_EXCLUDED",
+      "count": 2
+    },
+    {
+      "from": "/",
+      "reason": "OFF_ORIGIN",
+      "count": 1
+    },
+    {
+      "from": "/",
+      "reason": "UNSAFE_LINK",
+      "count": 1
+    },
+    {
+      "from": "/docs",
+      "reason": "HTTP_STATUS",
+      "count": 1
+    }
+  ]
 }

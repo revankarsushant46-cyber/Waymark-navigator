@@ -74,6 +74,7 @@ const STOP_CODES = new Set([
   "MISSING_LINK", "DESTINATION_CHANGED", "BROWSER_ERROR",
 ]);
 export const ERROR_CODES = Object.freeze([...STOP_CODES]);
+export const REJECTION_CODES=Object.freeze(["INTERACTION_EXCLUDED","OFF_ORIGIN","UNSAFE_LINK","UNSAFE_PATH","PROTECTED_PATH","AUTH_REQUIRED","CHALLENGE","UNSOLICITED_NAVIGATION","POPUP","META_REFRESH","REDIRECT_LOOP","REDIRECT_BUDGET","RATE_LIMITED","HTTP_STATUS","RESPONSE_TOO_LARGE","NON_HTML","NETWORK_ERROR","TIMED_OUT","DESTINATION_CHANGED","BROWSER_ERROR","REQUEST_BUDGET","BODY_BUDGET","NETWORK_TIME_BUDGET"]);
 function validateStep(step) {
   keys(step, ["from", "href", "to", "redirects", "cost"]);
   safePath(step.from); safePath(step.href); safePath(step.to);
@@ -86,8 +87,8 @@ function validateStep(step) {
   return step;
 }
 export function validateGraph(graph) {
-  keys(graph, ["schema", "version", "origin", "entry", "nodes", "edges", "diagnostics"]);
-  if (graph.schema !== "waymark.graph" || graph.version !== 1) fail("FORMAT_INVALID", "Unsupported graph version.");
+  if (!graph||graph.schema !== "waymark.graph" || ![1,2].includes(graph.version)) fail("FORMAT_INVALID", "Unsupported graph version.");
+  keys(graph, ["schema","version","origin","entry","nodes","edges","diagnostics",...(graph.version===2?["rejections"]:[])]);
   localOrigin(graph.origin); safePath(graph.entry);
   array(graph.nodes, LIMITS.pages); array(graph.edges, LIMITS.edges);
   const nodes = new Set();
@@ -103,6 +104,13 @@ export function validateGraph(graph) {
     const key = step.from + "\n" + step.href;
     if (edgeKeys.has(key)) fail("FORMAT_INVALID", "Duplicate source link edge.");
     edgeKeys.add(key);
+  }
+  if(graph.version===2){
+    array(graph.rejections,LIMITS.edges);const seen=new Set();
+    for(const r of graph.rejections){keys(r,["from","reason","count"]);safePath(r.from);
+      if(!nodes.has(r.from)||!REJECTION_CODES.includes(r.reason)||!Number.isSafeInteger(r.count)||r.count<1||r.count>LIMITS.linksPerPage*5)fail("FORMAT_INVALID","Invalid redacted rejection evidence.");
+      const key=r.from+"\n"+r.reason;if(seen.has(key))fail("FORMAT_INVALID","Duplicate rejection evidence.");seen.add(key);
+    }
   }
   const d = graph.diagnostics;
   keys(d, ["status","reason","requests","skipped"]);

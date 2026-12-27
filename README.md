@@ -4,7 +4,7 @@
 
 **Map the links. Plan the route. Verify every hop.**
 
-![Version](https://img.shields.io/badge/Experiment-v0.6.1-14685e)
+![Version](https://img.shields.io/badge/Experiment-v0.7-14685e)
 ![Node](https://img.shields.io/badge/Runtime-Node%2022%2B-354f52)
 ![Engine](https://img.shields.io/badge/Browser-Chromium-47655b)
 
@@ -18,7 +18,7 @@ route, export a portable `.waymark` file, and verify each hop in a fresh browser
 context. Compare a saved route against a new graph before deciding whether to
 replan it.
 
-> **Safe experimental scope:** v0.6.1 runs only on explicitly owned, read-only
+> **Safe experimental scope:** v0.7 runs only on explicitly owned, read-only
 > numeric-loopback HTTP fixtures. It is not a general-purpose web crawler, an
 > account automation agent or a deployed SaaS. No CAPTCHA bypass, external
 > websites, form submission, credential capture or arbitrary page scripting.
@@ -29,7 +29,7 @@ replan it.
 | :-- | :-- |
 | Link discovery | Bounded traversal, observed redirects, deduplicated paths, conservative barrier detection |
 | Route planning | Deterministic Dijkstra shortest paths; cost counts document GET hops, not network latency |
-| Visual workspace | Directed route map, Dijkstra search trace playback, local graph/route presets, manual flags/history and export |
+| Visual workspace | Separated observed route lanes (Yen k-shortest), redacted rejection evidence, explicit document exclusions, Dijkstra trace playback, local graph/route presets, manual flags/history and export |
 | Verified replay | Check current link, expected redirect chain and destination; stop before requesting unexpected redirect targets |
 | Offline drift audit | Compare route steps against fresh capture evidence, with changed / not-observed / matched results and optional candidate route |
 | Outage sensitivity | Recompute shortest alternatives for each baseline document target, including shared redirect dependencies |
