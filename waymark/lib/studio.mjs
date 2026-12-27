@@ -1,4 +1,5 @@
 import {artifactJSON,validateGraph,validateRoute,findRoute,parseArtifact,WaymarkError} from "./model.mjs";
+import {excludedGraph} from "./routes.mjs";
 import {auditRoute} from "./audit.mjs";
 export const STUDIO_LIMIT=1024*1024;
 const bad=()=>{throw new WaymarkError("FORMAT_INVALID","Invalid or oversized local studio library.");};
@@ -9,10 +10,12 @@ export function validateStudio(s){
     !Array.isArray(s.presets)||s.presets.length>8||!Array.isArray(s.history)||s.history.length>40)bad();
   const ids=new Set();
   for(const item of s.presets){
-    if(!exact(item,["id","name","graph","route","flag"])||typeof item.id!=="string"||!/^[a-f0-9-]{36}$/.test(item.id)||ids.has(item.id)||
+    if(!exact(item,["id","name","graph","route","flag",...(Object.hasOwn(item,"excludedPaths")?["excludedPaths"]:[])])||typeof item.id!=="string"||!/^[a-f0-9-]{36}$/.test(item.id)||ids.has(item.id)||
       typeof item.name!=="string"||item.name.length<1||item.name.length>64||!["clear","review"].includes(item.flag))bad();
     ids.add(item.id);validateGraph(item.graph);validateRoute(item.route);
-    if(auditRoute(item.route,item.graph).status!=="matched")bad();
+    const flags=item.excludedPaths??[];
+    if(!Array.isArray(flags)||flags.length>31||flags.includes(item.route.start)||flags.includes(item.route.destination))bad();
+    if(auditRoute(item.route,excludedGraph(item.graph,flags)).status!=="matched")bad();
   }
   for(const h of s.history){
     if(!exact(h,["action","name","at"])||!["saved","loaded","flagged","cleared","removed"].includes(h.action)||

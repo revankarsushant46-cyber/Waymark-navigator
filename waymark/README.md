@@ -5,7 +5,7 @@
 **Map the links. Plan the route. Verify every hop.**
 
 [![Waymark CI](https://github.com/revankarsushant46-cyber/Waymark-navigator/actions/workflows/waymark.yml/badge.svg)](https://github.com/revankarsushant46-cyber/Waymark-navigator/actions/workflows/waymark.yml)
-![Version](https://img.shields.io/badge/Experiment-v0.6.1-14685e)
+![Version](https://img.shields.io/badge/Experiment-v0.7-14685e)
 ![Scope](https://img.shields.io/badge/Scope-owned%20loopback%20fixtures-47655b)
 
 </div>
@@ -16,7 +16,7 @@ routes using Dijkstra's algorithm, and exports a versioned, inspectable
 `.waymark` file. Replay stops if the observed link or verified redirect chain
 is missing or changed.
 
-**v0.6.1 deliberately supports only explicitly owned, read-only numeric-loopback
+**v0.7 deliberately supports only explicitly owned, read-only numeric-loopback
 HTTP fixtures** (e.g. `http://127.0.0.1:4180`). It does not crawl arbitrary
 websites, automate accounts, click buttons, submit forms, capture credentials,
 solve CAPTCHA, or attempt bot-detection evasion.
@@ -95,20 +95,20 @@ For both discover and replay, lower the per-run HTTP request budget with
 `--max-requests N` (1–96); each redirect GET consumes that budget. This is a
 network work bound, not a measurement of browser memory or elapsed time.
 
-v0.6.1 also bounds accumulated eligible HTML body chunks (default 16 MiB, configurable via `--max-body-bytes`, hard configured maximum 96 MiB), and cumulative monotonic HTTP GET waiting (default 30,000 ms, configurable via `--max-network-ms`, maximum 480,000 ms). Failed/partial HTML consumes delivered chunk budget; rejected response headers/redirect bodies and OS/socket buffering are not counted. The byte limit is conservative body-work accounting, not a hard TCP traffic cap. Each GET deadline is clamped to the aggregate time remaining; event-loop scheduling and browser parsing can take longer. Discovery stops with `BODY_BUDGET` or `NETWORK_TIME_BUDGET` (bounded graph if at least one page observed); replay stops. If the saved route's exact GET cost plus the initial GET exceeds `--max-requests`, replay returns stopped with zero requests before starting Chromium. No automatic retries or fallback. Older strict v1 readers may reject the added diagnostic reason codes.
+v0.7 also bounds accumulated eligible HTML body chunks (default 16 MiB, configurable via `--max-body-bytes`, hard configured maximum 96 MiB), and cumulative monotonic HTTP GET waiting (default 30,000 ms, configurable via `--max-network-ms`, maximum 480,000 ms). Failed/partial HTML consumes delivered chunk budget; rejected response headers/redirect bodies and OS/socket buffering are not counted. The byte limit is conservative body-work accounting, not a hard TCP traffic cap. Each GET deadline is clamped to the aggregate time remaining; event-loop scheduling and browser parsing can take longer. Discovery stops with `BODY_BUDGET` or `NETWORK_TIME_BUDGET` (bounded graph if at least one page observed); replay stops. If the saved route's exact GET cost plus the initial GET exceeds `--max-requests`, replay returns stopped with zero requests before starting Chromium. No automatic retries or fallback. Older strict v1 readers may reject the added diagnostic reason codes.
 
 The fixture's archived guide path redirects twice. Waymark prefers a route
 through `/docs` to `/guide` with **two GET hops**, rather than the archived
 alias with three. This is a deterministic *hop cost*, not latency, runtime
 performance, or a claim that two links are always faster.
 
-### Navigation management studio
+### Navigation management studio (route evidence)
 
 ```sh
 npm run workspace
 ```
 
-Open **http://127.0.0.1:4175**. Save named graph-and-route presets locally (8 maximum; 1 MiB library including up to 40 history entries), flag for manual review, reload exact saved routes, and export to `.waymark`. Trace search animates actual settled Dijkstra nodes and successful edge relaxations from the same planner. No remote content or credentials are stored. Import the generated `map.json` graph, select
+Open **http://127.0.0.1:4175**. Save named graph-and-route presets locally (8 maximum; 1 MiB library including up to 40 history entries), flag for manual review, reload exact saved routes, and export to `.waymark`. Trace search animates actual settled Dijkstra nodes and successful edge relaxations from the same planner. The route map uses bounded Yen k-shortest loopless path enumeration (up to four eligible observed alternatives) with explicit per-document exclusion flags. Green means the selected route consists of recorded hops that passed configured checks in that capture; it is not a security guarantee. Red rejection counts contain only verified source path, reason and bounded count; unknown outcomes remain neutral. Graph v2 adds these redacted counts, v1 remains importable. Marked paths exclude all dependent href/redirect/source hops; saved presets retain manual flags. The illustrative graph contains synthetic rejected/unknown evidence, not actual malicious sites. No remote content or credentials are stored. Import the generated `map.json` graph, select
 start and destination from verified paths, inspect the directed map and exact
 redirect steps, then export a `route.waymark`. Import a prior route into the audit panel to compare capture evidence, select a suggested candidate explicitly, and export an audit report. The built-in example graph is
 illustrative, not a measured crawl.
@@ -192,7 +192,7 @@ login, submit, pagination queries, or arbitrary site actions is attempted.
 
 ### Limits and failure behavior
 
-| Budget | v0.6.1 |
+| Budget | v0.7 |
 | --- | ---: |
 | Verified pages | 32 maximum (configurable lower) |
 | Eligible links per page | 32 |
@@ -256,7 +256,7 @@ For a future resource experiment, run repeat trials on an isolated environment
 with pinned versions, fixed site graph/route, cold and warm starts separated,
 whole process-tree peak memory and elapsed time measured by a trustworthy
 external monitor; verify identical graph/replay results before comparing.
-No performance or memory-saving claim is made in v0.6.1.
+No performance or memory-saving claim is made in v0.7.
 
 ## Browser extension (separate local surface)
 

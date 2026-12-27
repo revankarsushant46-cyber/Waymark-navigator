@@ -85,15 +85,17 @@ export async function createBrowserAdapter(origin,options={}){
             if(dom.auth)throw err("AUTH_REQUIRED","Authentication or access barrier; no credentials requested.");
             if(dom.meta)throw err("META_REFRESH","Automatic navigation not eligible.");
             if(dom.base)throw err("UNSOLICITED_NAVIGATION","Base URL changes are unsupported.");
-            const links=new Set();let skipped=dom.skipped;
+            const links=new Set();let skipped=dom.skipped;const rejectionCounts=new Map();
+            if(dom.skipped)rejectionCounts.set("INTERACTION_EXCLUDED",dom.skipped);
             for(const raw of dom.raw){
-              try{links.add(resolveLink(origin,observed.path,raw));}catch{skipped++;}
+              try{links.add(resolveLink(origin,observed.path,raw));}catch(error){skipped++;const code=error instanceof WaymarkError?error.code:"UNSAFE_LINK";rejectionCounts.set(code,(rejectionCounts.get(code)||0)+1);}
             }
             const sorted=[...links].sort();
             // Persist paths and redirect provenance only. Drop all response HTML.
             return {path:observed.path,redirects:observed.redirects,
               links:sorted.slice(0,LIMITS.linksPerPage),
               skipped:Math.min(skipped,LIMITS.linksPerPage),
+              rejections:[...rejectionCounts].map(([reason,count])=>({reason,count})),
               truncated:dom.truncated||sorted.length>LIMITS.linksPerPage};
           }catch(error){
             if(error instanceof WaymarkError)throw error;
