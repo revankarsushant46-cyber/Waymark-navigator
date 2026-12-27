@@ -201,7 +201,7 @@ the fixture graph, redirects, authentication/challenge interruptions,
 missing/changed links, no unsolicited script/network side effects, CLI
 discovery/plan/replay, and the visual workspace's selection/export/mobile layout.
 
-The existing [ZeroTrack analytics project](../README.md) remains intact,
+The existing [ZeroTrack analytics project](../ZEROTRACK.md) remains intact,
 with its original Python entry point and CI. Waymark has a separate workflow.
 
 ## Resource-conscious engine roadmap: Blood Browser
