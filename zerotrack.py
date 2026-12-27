@@ -17,11 +17,14 @@ from zt_security import (COOKIE_NAME, SESSION_LIFETIME, normalize_origin, normal
                          make_password, verify_password, session_digest, pseudonym)
 from html import escape
 from datetime import datetime, timedelta
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from http.server import HTTPServer, ThreadingHTTPServer, BaseHTTPRequestHandler
+from contextlib import contextmanager
+from threading import BoundedSemaphore
 from urllib.parse import urlparse, parse_qs, urlencode
 
 DB_FILE = os.environ.get("ZT_DATABASE", "analytics.db")
 PUBLIC_ORIGIN = os.environ.get("ZT_PUBLIC_ORIGIN")
+DB_TIMEOUT = 3.0
 
 # ==========================================
 # 1. MACHINE LEARNING ENGINE (Naive Bayes)
@@ -63,8 +66,21 @@ detector = BotDetector()
 # 2. DATABASE & AUTO-SEEDER
 # ==========================================
 
+@contextmanager
+def connect_db():
+    conn = sqlite3.connect(DB_FILE, timeout=DB_TIMEOUT)
+    try:
+        conn.execute("PRAGMA foreign_keys=ON")
+        with conn:
+            yield conn
+    finally:
+        conn.close()
+
+
 def init_db():
-    with sqlite3.connect(DB_FILE) as conn:
+    with connect_db() as conn:
+        # Readers can hold a consistent snapshot while bounded writers progress.
+        conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY, name TEXT)")
         conn.execute("CREATE TABLE IF NOT EXISTS sites (id TEXT PRIMARY KEY, account_id TEXT, domain TEXT)")
         # Preserve pre-authentication records, but never grant implicit ownership.
@@ -103,7 +119,7 @@ def init_db():
 
 def auto_seed_traffic(site_id, conn=None):
     if conn is None:
-        with sqlite3.connect(DB_FILE) as own:
+        with connect_db() as own:
             return auto_seed_traffic(site_id, own)
     # Synthetic data is inserted only into explicitly marked demo sites.
     if conn.execute("SELECT mode FROM sites WHERE id=?", (site_id,)).fetchone() != ("demo",):
@@ -399,7 +415,8 @@ input {{ width: 100%; padding: 12px; background: #1f2937; border: 1px solid #374
 </body></html>"""
 
 def get_dashboard_html(site_id, days_filter=30):
-    with sqlite3.connect(DB_FILE) as conn:
+    with connect_db() as conn:
+        conn.execute("BEGIN")
         cur = conn.cursor()
         cur.execute("SELECT domain, mode FROM sites WHERE id=?", (site_id,))
         row = cur.fetchone()
@@ -582,6 +599,47 @@ def _reject_constant(_value):
     raise ValueError("Non-finite JSON number")
 
 
+class BoundedHTTPServer(ThreadingHTTPServer):
+    """Local server with a fixed concurrent connection budget and prompt rejection.
+
+    This prevents one slow client from blocking the entire server and avoids
+    unbounded thread creation; it is not an internet-facing reverse proxy.
+    """
+    request_queue_size = 16
+
+    def __init__(self, server_address, handler, *, max_connections=8):
+        if type(max_connections) is not int or not 1 <= max_connections <= 16:
+            raise ValueError("max_connections must be 1–16")
+        self._slots = BoundedSemaphore(max_connections)
+        super().__init__(server_address, handler)
+
+    def process_request(self, request, client_address):
+        if self._slots.acquire(blocking=False):
+            try:
+                super().process_request(request, client_address)
+            except BaseException:
+                self._slots.release()
+                raise
+            return
+        try:
+            request.settimeout(0.25)
+            request.sendall(
+                b"HTTP/1.1 503 Service Unavailable\r\n"
+                b"Connection: close\r\nContent-Length: 0\r\n"
+                b"Retry-After: 1\r\nCache-Control: no-store\r\n\r\n"
+            )
+        except OSError:
+            pass
+        finally:
+            self.shutdown_request(request)
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+
 class ZeroTrackHandler(BaseHTTPRequestHandler):
     def setup(self):
         super().setup()
@@ -665,7 +723,7 @@ class ZeroTrackHandler(BaseHTTPRequestHandler):
         token_hash = self._token_hash()
         if not token_hash:
             return None
-        with sqlite3.connect(DB_FILE) as conn:
+        with connect_db() as conn:
             row = conn.execute("SELECT account_id FROM sessions WHERE token_hash=? AND expires_at>?",
                                (token_hash, int(time.time()))).fetchone()
         return row[0] if row else None
@@ -687,7 +745,7 @@ class ZeroTrackHandler(BaseHTTPRequestHandler):
         return self._session_cookie(token, SESSION_LIFETIME)
 
     def _sites(self, account):
-        with sqlite3.connect(DB_FILE) as conn:
+        with connect_db() as conn:
             rows = conn.execute("SELECT id, domain, origin, mode FROM sites WHERE account_id=? AND mode IN ('live','demo') ORDER BY domain,id",
                                 (account,)).fetchall()
         return [{"site_id": sid, "domain": domain, "origin": origin, "mode": mode} for sid, domain, origin, mode in rows]
@@ -705,7 +763,19 @@ class ZeroTrackHandler(BaseHTTPRequestHandler):
           <main style="max-width:760px;margin:4rem auto;padding:0 1.5rem;"><h1>My sites</h1><p>Private dashboards, scoped to your account.</p>
           <a href="/onboarding" class="btn-blue">Add site</a>{rows}</main></body></html>"""
 
+    def _run_request(self, method):
+        try:
+            method()
+        except sqlite3.OperationalError as exc:
+            code = getattr(exc, "sqlite_errorcode", 0)
+            if (code & 0xff) not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                raise
+            self.send_error(503, "Analytics database temporarily busy")
+
     def do_GET(self):
+        self._run_request(self._do_get)
+
+    def _do_get(self):
         if not self._trusted_host():
             self.send_error(400, "Unexpected Host")
             return
@@ -744,7 +814,7 @@ class ZeroTrackHandler(BaseHTTPRequestHandler):
                 if days not in (7, 30) or not site_id:
                     self.send_error(400, "Expected site ID and 7 or 30 days")
                     return
-                with sqlite3.connect(DB_FILE) as conn:
+                with connect_db() as conn:
                     exists = conn.execute("SELECT 1 FROM sites WHERE id=? AND account_id=? AND mode IN ('live','demo')",
                                           (site_id, account)).fetchone()
                 if not exists:
@@ -755,6 +825,9 @@ class ZeroTrackHandler(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_POST(self):
+        self._run_request(self._do_post)
+
+    def _do_post(self):
         if not self._trusted_host():
             self.send_error(400, "Unexpected Host")
             return
@@ -778,7 +851,7 @@ class ZeroTrackHandler(BaseHTTPRequestHandler):
             return
         if self.path == "/api/logout":
             token = self._token_hash()
-            with sqlite3.connect(DB_FILE) as conn:
+            with connect_db() as conn:
                 if token:
                     conn.execute("DELETE FROM sessions WHERE token_hash=?", (token,))
             self._json({"success": True}, headers=(("Set-Cookie", self._session_cookie("", 0)),))
@@ -796,13 +869,13 @@ class ZeroTrackHandler(BaseHTTPRequestHandler):
             if self.path == "/api/signup":
                 salt, digest = make_password(password)
                 account = f"user_{uuid.uuid4().hex}"
-                with sqlite3.connect(DB_FILE) as conn:
+                with connect_db() as conn:
                     conn.execute("INSERT INTO accounts(id,name) VALUES (?,?)", (account, "User"))
                     conn.execute("INSERT INTO credentials(account_id,email,salt,digest) VALUES (?,?,?,?)",
                                  (account, email, salt, digest))
                     cookie = self._session(conn, account)
             else:
-                with sqlite3.connect(DB_FILE) as conn:
+                with connect_db() as conn:
                     row = conn.execute("SELECT account_id,salt,digest FROM credentials WHERE email=?", (email,)).fetchone()
                     # Perform the same bounded derivation on an unknown account.
                     valid = verify_password(password, row[1] if row else "0"*32, row[2] if row else "0"*64)
@@ -827,7 +900,7 @@ class ZeroTrackHandler(BaseHTTPRequestHandler):
             return
         site_id = f"site_{uuid.uuid4().hex}"
         mode = "demo" if demo else "live"
-        with sqlite3.connect(DB_FILE) as conn:
+        with connect_db() as conn:
             conn.execute("BEGIN IMMEDIATE")
             total, demos = conn.execute("SELECT COUNT(*), COALESCE(SUM(mode='demo'),0) FROM sites WHERE account_id=?",
                                         (account,)).fetchone()
@@ -869,7 +942,7 @@ class ZeroTrackHandler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         ua = self.headers.get("User-Agent", "")
         now = int(time.time())
-        with sqlite3.connect(DB_FILE) as conn:
+        with connect_db() as conn:
             row = conn.execute("SELECT origin,pseudonym_key FROM sites WHERE id=? AND mode='live'", (site,)).fetchone()
             if not row:
                 self.send_error(404, "Live site not found")
@@ -893,4 +966,5 @@ if __name__ == "__main__":
     init_db()
     port = 8081
     print(f"ZeroTrack development server running on http://127.0.0.1:{port}")
-    HTTPServer(("127.0.0.1", port), ZeroTrackHandler).serve_forever()
+    with BoundedHTTPServer(("127.0.0.1", port), ZeroTrackHandler) as server:
+        server.serve_forever()

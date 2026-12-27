@@ -1,5 +1,8 @@
 import json
 import sqlite3
+import socket
+import queue
+from contextlib import contextmanager
 import tempfile
 import threading
 import unittest
@@ -37,7 +40,7 @@ class ApiTests(unittest.TestCase):
         self.seed_patch = patch.object(zerotrack, 'auto_seed_traffic')
         self.seed_patch.start()
         zerotrack.init_db()
-        self.server = zerotrack.HTTPServer(('127.0.0.1', 0), zerotrack.ZeroTrackHandler)
+        self.server = zerotrack.BoundedHTTPServer(('127.0.0.1', 0), zerotrack.ZeroTrackHandler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.cookie = None
@@ -303,6 +306,135 @@ class ApiTests(unittest.TestCase):
         self.register(demo=True)
         self.assertEqual(self.request('POST','/api/register',json.dumps({'origin':self.origin,'demo':True}))[0],409)
 
+
+    def test_database_busy_returns_503_without_partial_demo(self):
+        def partial_seed(site_id, conn):
+            conn.execute("INSERT INTO pageviews(timestamp,site_id,path,session_hash) VALUES (?,?,?,?)",
+                         (int(zerotrack.time.time()),site_id,"/partial","synthetic"))
+            exc = sqlite3.OperationalError("database is locked")
+            exc.sqlite_errorcode = sqlite3.SQLITE_BUSY
+            raise exc
+        with patch('zerotrack.auto_seed_traffic', side_effect=partial_seed):
+            self.assertEqual(self.request('POST','/api/register',json.dumps({'origin':self.origin,'demo':True}))[0],503)
+        with sqlite3.connect(self.db) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM sites").fetchone()[0],0)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM pageviews").fetchone()[0],0)
+        self.assertEqual(self.request('POST','/api/register',json.dumps({'origin':self.origin}))[0],200)
+
+    def test_lock_contention_rejected_and_recovers(self):
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                with patch.object(zerotrack,'DB_TIMEOUT',0.05):
+                    self.assertEqual(self.request('POST','/api/register',json.dumps({'origin':self.origin}))[0],503)
+            finally:
+                conn.rollback()
+        self.assertEqual(self.request('POST','/api/register',json.dumps({'origin':self.origin}))[0],200)
+
+    def test_dashboard_snapshot_survives_concurrent_writer(self):
+        site = self.register()
+        now = int(zerotrack.time.time())
+        with sqlite3.connect(self.db) as conn:
+            self.assertEqual(conn.execute("PRAGMA journal_mode").fetchone()[0],"wal")
+            conn.execute("INSERT INTO pageviews(timestamp,site_id,path,load_time,bot_prob,session_hash) VALUES (?,?,?,?,?,?)",
+                         (now, site, "/before", 100, 0.1, "before"))
+        original = zerotrack.connect_db
+        inserted = []
+        def inject(sql):
+            # Runs before the bot-count query, after the first summary read.
+            if not inserted and sql.startswith("SELECT COUNT(*) FROM pageviews") and "bot_prob >=" in sql:
+                with sqlite3.connect(self.db, timeout=0.5) as writer:
+                    writer.execute("INSERT INTO pageviews(timestamp,site_id,path,load_time,bot_prob,session_hash) VALUES (?,?,?,?,?,?)",
+                                   (now, site, "/after", 900, 0.1, "after"))
+                inserted.append(True)
+        @contextmanager
+        def hooked():
+            with original() as conn:
+                conn.set_trace_callback(inject)
+                yield conn
+        with patch('zerotrack.connect_db',hooked), patch('zerotrack.generate_dark_svg_chart',wraps=zerotrack.generate_dark_svg_chart) as chart:
+            html = zerotrack.get_dashboard_html(site,7)
+        self.assertTrue(inserted,"writer did not execute")
+        self.assertIn('Daily visitor IDs</div><div class="metric-val">1',html)
+        self.assertIn('Avg. Load Time</div><div class="metric-val">100 ms',html)
+        self.assertEqual(sum(chart.call_args.args[0].values()),1)
+        self.assertNotIn('/after',html)
+        refreshed = zerotrack.get_dashboard_html(site,7)
+        self.assertIn('Daily visitor IDs</div><div class="metric-val">2',refreshed)
+        self.assertIn('/after',refreshed)
+
+
+class ConcurrencyTests(unittest.TestCase):
+    def test_slow_request_does_not_block_and_capacity_recovers(self):
+        entered = queue.Queue()
+        ended = queue.Queue()
+
+        class BlockingHandler(zerotrack.ZeroTrackHandler):
+            def do_POST(self):
+                entered.put(True)
+                try:
+                    super().do_POST()
+                finally:
+                    ended.put(True)
+
+        class TestServer(zerotrack.BoundedHTTPServer):
+            def process_request_thread(self, request, client_address):
+                try:
+                    super().process_request_thread(request, client_address)
+                finally:
+                    # Signal after the shared semaphore has been released.
+                    ended.put("released")
+
+        server = TestServer(('127.0.0.1', 0), BlockingHandler,max_connections=2)
+        thread = threading.Thread(target=server.serve_forever,daemon=True)
+        thread.start()
+        sockets=[]
+        try:
+            def begin_slow():
+                sock = socket.create_connection(('127.0.0.1',server.server_port), timeout=2)
+                sockets.append(sock)
+                sock.sendall(("POST /api/signup HTTP/1.1\r\n"
+                              f"Host: 127.0.0.1:{server.server_port}\r\n"
+                              "Content-Type: application/json\r\n"
+                              "Content-Length: 2\r\n\r\n{").encode("ascii"))
+                self.assertTrue(entered.get(timeout=2))
+                return sock
+            def get_home():
+                conn = HTTPConnection('127.0.0.1',server.server_port,timeout=2)
+                try:
+                    conn.request("GET","/")
+                    response = conn.getresponse()
+                    status = response.status
+                    response.read()
+                    return status
+                finally:
+                    conn.close()
+            def wait_release():
+                self.assertEqual(ended.get(timeout=2),"released")
+
+            first = begin_slow()
+            self.assertEqual(get_home(),200)
+            wait_release()
+            second = begin_slow()
+            # Both slots are intentionally held by incomplete headers/body.
+            saturated = socket.create_connection(('127.0.0.1',server.server_port),timeout=2)
+            sockets.append(saturated)
+            response = saturated.recv(1024)
+            self.assertIn(b"HTTP/1.1 503 Service Unavailable",response)
+            # Complete invalid payloads; no database or credentials needed.
+            for sock in (first,second):
+                sock.sendall(b"}")
+                self.assertIn(b"400",sock.recv(1024))
+            values=[ended.get(timeout=2) for _ in range(4)]
+            self.assertEqual(values.count("released"),2)
+            self.assertEqual(get_home(),200)
+            wait_release()
+        finally:
+            for sock in sockets:
+                sock.close()
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=3)
 
 
 if __name__ == '__main__':
