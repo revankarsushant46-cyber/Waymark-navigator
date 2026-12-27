@@ -52,3 +52,16 @@ jobs:
           name: waymark-illustrative-workspace
           path: ${{ runner.temp }}/waymark-screenshots
           if-no-files-found: error
+
+  windows-launcher:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: waymark
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test tests/windows-launcher.test.mjs
