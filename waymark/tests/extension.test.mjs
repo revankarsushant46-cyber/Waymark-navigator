@@ -1,0 +1,50 @@
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import {mkdtemp,rm,readFile} from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import {spawnSync} from "node:child_process";
+import {fileURLToPath,pathToFileURL} from "node:url";
+import {chromium} from "playwright";
+import {createFixture,listen,close} from "../examples/fixture.mjs";
+test("package and load actual MV3 extension; pure per-tab guard and bounded real DOM observation",{timeout:90000},async()=>{
+  const tmp=await mkdtemp(path.join(os.tmpdir(),"waymark-extension-"));
+  const dest=path.join(tmp,"extension"),script=fileURLToPath(new URL("../extension/package.mjs",import.meta.url));
+  const packaged=spawnSync(process.execPath,[script,dest]);assert.equal(packaged.status,0,packaged.stderr.toString());
+  const manifest=JSON.parse(await readFile(path.join(dest,"manifest.json"),"utf8"));
+  assert.deepEqual(manifest.permissions,["activeTab","scripting","storage"]);assert.equal(manifest.host_permissions,undefined);
+  const {scopeOf,newSession,bindRoute,evaluateSession,armManual,inspectDocument,sessionKey}=await import(pathToFileURL(path.join(dest,"inspector.mjs")));
+  const {server}=createFixture(),origin=await listen(server);
+  const local=scopeOf(origin+"/"),remote=scopeOf("https://example.test/private?token=synthetic");
+  assert.equal(remote.path,null);assert.equal(remote.origin,"https://example.test");assert.equal(scopeOf("http://example.test"),null);
+  const second=newSession(remote),first=bindRoute(newSession(local),{schema:"waymark.route",version:1,origin,start:"/",destination:"/docs",steps:[{from:"/",href:"/docs",to:"/docs",redirects:[],cost:1}],cost:1});
+  const obs={barrier:false,links:["/docs"]},ready=evaluateSession(first,local,obs),armed=armManual(ready,local,obs);
+  assert.equal(armed.pending,true);assert.equal(evaluateSession(armed,scopeOf(origin+"/docs"),obs).index,1);
+  assert.equal(evaluateSession(armed,local,obs).stopped,true);assert.equal(second.route,null);
+  assert.notEqual(sessionKey(11),sessionKey(12));assert.equal(evaluateSession(ready,remote,obs).stopped,true);
+  assert.equal(evaluateSession(ready,local,{barrier:true,links:[]}).stopped,true);
+  const context=await chromium.launchPersistentContext(path.join(tmp,"profile"),{channel:"chromium",headless:true,args:["--disable-extensions-except="+dest,"--load-extension="+dest]});
+  try{
+    const worker=context.serviceWorkers()[0]??await context.waitForEvent("serviceworker");
+    const id=new URL(worker.url()).host;
+    const page=await context.newPage();await page.goto(origin);
+    const observation=await page.evaluate(inspectDocument,{origin,kind:"loopback",needle:"Waymark"});
+    assert.ok(observation.links.includes("/docs"));assert.ok(observation.count>=1);assert.ok(observation.unsupported>0);
+    await page.evaluate(()=>{const f=document.createElement("form");f.textContent="NEVERMATCH";document.body.append(f);const hidden=document.createElement("p");hidden.hidden=true;hidden.textContent="NEVERMATCH";document.body.append(hidden);});
+    const filtered=await page.evaluate(inspectDocument,{origin,kind:"loopback",needle:"NEVERMATCH"});
+    assert.equal(filtered.count,0);
+    const counts=await page.evaluate(inspectDocument,{origin,kind:"https",needle:""});
+    assert.deepEqual(counts.links,[]);assert.ok(counts.same>0);
+    const popup=await context.newPage();await popup.goto("chrome-extension://"+id+"/popup.html");
+    await popup.getByRole("heading",{name:"Waymark."}).waitFor();
+    assert.equal(await popup.locator("#arm").isDisabled(),true);
+    // Actual toolbar invocation requires a real user gesture; exercise extension
+    // package loading, worker and popup here, and run the exact DOM function in
+    // a real local page. Never grant all-host permissions to make automation pass.
+    const tabs=await worker.evaluate(async()=>{const one=await chrome.tabs.create({url:"about:blank"}),two=await chrome.tabs.create({url:"about:blank"});await chrome.storage.session.set({["waymark-tab:"+one.id]:{origin:"one"},["waymark-tab:"+two.id]:{origin:"two"}});await chrome.tabs.remove(one.id);return [one.id,two.id];});
+    await new Promise(r=>setTimeout(r,200));
+    const values=await worker.evaluate(async ids=>chrome.storage.session.get(ids.map(id=>"waymark-tab:"+id)),tabs);
+    assert.equal(values["waymark-tab:"+tabs[0]],undefined);assert.equal(values["waymark-tab:"+tabs[1]].origin,"two");
+  }finally{await context.close();await close(server);await rm(tmp,{recursive:true,force:true});}
+});

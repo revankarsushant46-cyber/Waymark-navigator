@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Waymark Navigator",
+  "version": "0.6.0",
+  "description": "Explicit current-tab inspection and local route guidance. No background crawling.",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "action": {
+    "default_title": "Waymark Navigator",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "worker.mjs",
+    "type": "module"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'none'"
+  }
+}

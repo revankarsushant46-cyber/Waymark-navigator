@@ -1,0 +1,12 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Waymark Navigator</title><link rel="stylesheet" href="popup.css"></head><body>
+<header><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="9" fill="#a84069"/><path d="M8 25 15 13 22 23 29 9M23 9h6v6" stroke="#fff0f5" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><div><h1>Waymark.</h1><span>Independent current-tab session</span></div></header>
+<p id="status" role="status">Open a page, then explicitly inspect this tab.</p>
+<div class="scope" id="scope">No bound origin</div>
+<label for="query">Find literal text (optional)</label><input id="query" maxlength="80" placeholder="A phrase visible on this page" autocomplete="off">
+<button class="primary" id="inspect">Inspect current tab</button>
+<p class="hint">No background scan. Search checks limited visible text locally, never sends or stores it. HTTPS link counts only; not a safety or content-authenticity verdict.</p>
+<section id="evidence" hidden><h2>Observed evidence</h2><p id="counts"></p><p id="match"></p></section>
+<section><h2>Local route guide</h2><p id="guide">Owned numeric-loopback .waymark routes only. Follow links yourself; redirect history is not verified here.</p>
+<div class="actions"><button id="import" disabled>Import route</button><button id="arm" disabled>Prepare next step</button><input id="file" type="file" accept=".waymark,.json" hidden></div></section>
+<button id="reset" class="quiet">Clear this tab session</button>
+<script type="module" src="popup.mjs"></script></body></html>

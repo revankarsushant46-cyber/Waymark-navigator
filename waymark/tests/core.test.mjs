@@ -203,3 +203,25 @@ test("resource exhaustion produces bounded capture diagnostics and preflight rep
   const result=await replayRoute(a,route);
   assert.equal(result.reason,"REQUEST_BUDGET");assert.equal(result.requests,0);
 });
+
+test("studio validates matched presets and bounds flags/history; trace is actual settled Dijkstra",async()=>{
+  const {emptyStudio,updateStudio,readStudio,traceRoute}=await import("../lib/studio.mjs");
+  const g=fixture(),route=findRoute(g,"/","/guide"),id="12345678-1234-1234-1234-123456789abc";
+  const item={id,name:"Fixture",graph:g,route,flag:"clear"};
+  const s=updateStudio(emptyStudio(),"saved",item,1);
+  assert.equal(readStudio(JSON.stringify(s)).presets[0].route.cost,2);
+  assert.equal(updateStudio(s,"flagged",id,2).presets[0].flag,"review");
+  let history=s;for(let i=0;i<50;i++)history=updateStudio(history,"loaded",id,i);
+  assert.equal(history.history.length,40);assert.equal(s.presets[0].flag,"clear");
+  assert.throws(()=>updateStudio(s,"saved",item,2));
+  assert.throws(()=>readStudio(JSON.stringify({...s,presets:[{...item,route:{...route,cost:99}}]})));
+  const trace=traceRoute(g,"/","/guide");assert.deepEqual(trace.route,route);
+  assert.equal(trace.frames[0].node,"/");assert.equal(trace.frames.at(-1).node,"/guide");
+  assert.equal(trace.frames.at(-1).cost,route.cost);
+  assert.equal(new Set(trace.frames.map(f=>f.node)).size,trace.frames.length);
+  for(let i=1;i<trace.frames.length;i++)assert.ok(trace.frames[i].cost>=trace.frames[i-1].cost);
+  for(const frame of trace.frames)for(const x of frame.relaxed){
+    const edge=g.edges.find(e=>e.from===x.from&&e.href===x.href);
+    assert.equal(x.cost,frame.cost+edge.cost);
+  }
+});

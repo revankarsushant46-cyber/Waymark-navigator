@@ -177,7 +177,7 @@ export function artifactJSON(value) { return JSON.stringify(value, null, 2) + "\
 const compareText = (a,b) => a < b ? -1 : a > b ? 1 : 0;
 /** Dijkstra with deterministic bytewise tie-breaking. Cost is HTTP GET hops,
  * never elapsed or estimated time. Small bounded graph: O(V² + E). */
-export function findRoute(graph, start, destination) {
+export function findRoute(graph, start, destination, observe=null) {
   validateGraph(graph); safePath(start); safePath(destination);
   if (!graph.nodes.includes(start) || !graph.nodes.includes(destination))
     fail("FORMAT_INVALID", "Both endpoints must be verified graph nodes.");
@@ -194,16 +194,17 @@ export function findRoute(graph, start, destination) {
       }
     }
     if (current === null) return null;
-    if (current === destination) return validateRoute({schema:"waymark.route",version:1,origin:graph.origin,
-      start,destination,steps:best.steps.map(s=>({...s,redirects:[...s.redirects]})),cost:best.cost});
-    done.add(current);
+    if (current === destination) { observe?.({node:current,cost:best.cost,relaxed:[]}); return validateRoute({schema:"waymark.route",version:1,origin:graph.origin,
+      start,destination,steps:best.steps.map(s=>({...s,redirects:[...s.redirects]})),cost:best.cost}); }
+    done.add(current); const relaxed=[];
     for (const edge of outgoing.get(current)) {
       if (done.has(edge.to)) continue;
       const candidate = {cost:best.cost+edge.cost,signature:best.signature+"\n"+edge.href+"\n"+edge.to,
         steps:[...best.steps,edge]};
       const prev = dist.get(edge.to);
       if (!prev || candidate.cost < prev.cost ||
-          (candidate.cost === prev.cost && compareText(candidate.signature,prev.signature)<0)) dist.set(edge.to,candidate);
+          (candidate.cost === prev.cost && compareText(candidate.signature,prev.signature)<0)) {dist.set(edge.to,candidate);if(observe)relaxed.push({from:edge.from,href:edge.href,to:edge.to,cost:candidate.cost});}
     }
+    observe?.({node:current,cost:best.cost,relaxed});
   }
 }
