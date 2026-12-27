@@ -1,9 +1,10 @@
 import {LIMITS,parseArtifact,validateGraph,validateRoute,findRoute,artifactJSON} from "/lib/model.mjs";
+import {analyzeContingencies,planWithoutDocument} from "/lib/contingency.mjs";
 import {auditRoute} from "/lib/audit.mjs";
 const $=id=>document.getElementById(id);
 const E=(tag,text,cls)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(cls)node.className=cls;return node;};
 const S=(tag,attrs={})=>{const n=document.createElementNS("http://www.w3.org/2000/svg",tag);for(const [k,v]of Object.entries(attrs))n.setAttribute(k,String(v));return n;};
-let graph=null,start=null,destination=null,role="start",route=null,source="",savedRoute=null,audit=null,graphLoad=0,routeLoad=0;
+let graph=null,start=null,destination=null,role="start",route=null,source="",savedRoute=null,audit=null,graphLoad=0,routeLoad=0,blockedPath=null,contingencies=null;
 
 function announce(text,warn=false){
   $("status").textContent=text;$("status").classList.toggle("warn",warn);
@@ -17,7 +18,7 @@ function normalStatus(){
 }
 function setGraph(value,label){
   // Validation first: invalid imports never replace the current usable graph.
-  graph=validateGraph(value);source=label;
+  graph=validateGraph(value);source=label;blockedPath=null;
   const nodes=[...graph.nodes].sort();
   start=graph.nodes.includes(graph.entry)?graph.entry:nodes[0]??null;
   destination=nodes.includes("/guide")?"/guide":nodes.findLast(x=>x!==start)??start;
@@ -36,6 +37,7 @@ function setRole(value){
 function choose(path){
   if(!graph?.nodes.includes(path))return;
   if(role==="start")start=path;else destination=path;
+  blockedPath=null;
   render();
 }
 function renderList(){
@@ -123,7 +125,7 @@ function renderMap(){
 function renderRoute(){
   $("start").textContent=start??"—";$("destination").textContent=destination??"—";
   const steps=$("steps");steps.replaceChildren();
-  route=start&&destination?findRoute(graph,start,destination):null;
+  route=start&&destination?(blockedPath?planWithoutDocument(graph,start,destination,blockedPath):findRoute(graph,start,destination)):null;
   $("cost").textContent=route?String(route.cost):"—";$("export").disabled=!route;
   $("route-caption").textContent=route?route.steps.length+" link step"+(route.steps.length===1?"":"s")+". Cost is document GET hops, not latency.":"No verified route in the current bounded graph.";
   if(!route||!route.steps.length){
@@ -135,7 +137,7 @@ function renderRoute(){
     item.append(E("p","Verified "+step.to+" · "+step.cost+" GET hop"+(step.cost===1?"":"s")));steps.append(item);
   }
 }
-function render(){renderRoute();renderList();renderMap();}
+function render(){renderRoute();renderList();renderMap();renderContingencies();}
 $("set-start").addEventListener("click",()=>{setRole("start");renderList();renderMap();});
 $("set-goal").addEventListener("click",()=>{setRole("destination");renderList();renderMap();});
 $("filter").addEventListener("input",renderList);
@@ -201,13 +203,41 @@ $("route-file").addEventListener("change",async event=>{
 });
 $("audit-plan").addEventListener("click",()=>{
   if(!audit?.candidate)return;
-  start=audit.start;destination=audit.destination;render();
+  start=audit.start;destination=audit.destination;blockedPath=null;render();
   announce("Candidate selected. Inspect and export separately; no navigation performed.");
 });
 $("audit-export").addEventListener("click",()=>{
   if(!audit)return;
   const url=URL.createObjectURL(new Blob([artifactJSON(audit)],{type:"application/json"}));
   const a=E("a");a.href=url;a.download="route-audit.json";document.body.append(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+});
+function renderContingencies(){
+  const list=$("contingency-cases");list.replaceChildren();
+  contingencies=graph&&start&&destination?analyzeContingencies(graph,start,destination):null;
+  $("contingency-export").disabled=!contingencies;
+  $("contingency-reset").disabled=blockedPath===null;
+  if(!contingencies?.baseline){
+    $("contingency-status").textContent="Choose connected endpoints to evaluate single-document outages.";
+    return;
+  }
+  const alt=contingencies.cases.filter(c=>c.status==="alternate-observed").length;
+  $("contingency-status").textContent=blockedPath?"Simulating unavailable "+blockedPath+"; selected replacement is only graph evidence.":
+    alt+" of "+contingencies.cases.length+" baseline document targets have an observed alternate. Includes the start and destination.";
+  for(const c of contingencies.cases){
+    const button=E("button");button.type="button";button.className="minor contingency-row";
+    button.setAttribute("aria-pressed",String(blockedPath===c.path));
+    button.append(E("code",c.path),E("span",c.status==="alternate-observed"?c.cost+" GET hops (+"+c.extraCost+")":"No observed alternate"));
+    button.setAttribute("aria-label","Simulate unavailable "+c.path);
+    button.addEventListener("click",()=>{blockedPath=c.path;render();});
+    list.append(button);
+  }
+}
+$("contingency-reset").addEventListener("click",()=>{blockedPath=null;render();});
+$("contingency-export").addEventListener("click",()=>{
+  if(!contingencies)return;
+  const url=URL.createObjectURL(new Blob([artifactJSON(contingencies)],{type:"application/json"}));
+  const a=E("a");a.href=url;a.download="route-contingency.json";document.body.append(a);a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 });
 example();
