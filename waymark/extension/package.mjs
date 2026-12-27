@@ -8,3 +8,7 @@ for(const file of ["manifest.json","popup.html","popup.css","popup.mjs","worker.
 await copyFile(resolve(root,"../lib/model.mjs"),resolve(dest,"model.mjs"));
 
 await cp(resolve(root,"../workspace/assets"),resolve(dest,"assets"),{recursive:true});
+
+for(const file of ["native-protocol.mjs","routes.mjs"])await copyFile(resolve(root,"../lib/"+file),resolve(dest,file));
+
+await copyFile(resolve(root,"session-library.mjs"),resolve(dest,"session-library.mjs"));

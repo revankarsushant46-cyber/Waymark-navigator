@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Waymark Navigator",
-  "version": "0.6.1",
+  "version": "0.8.0",
   "description": "Explicit current-tab inspection and local route guidance. No background crawling.",
   "permissions": [
     "activeTab",
@@ -30,5 +30,8 @@
     "32": "assets/icon32.png",
     "48": "assets/icon48.png",
     "128": "assets/icon128.png"
-  }
+  },
+  "optional_permissions": [
+    "nativeMessaging"
+  ]
 }

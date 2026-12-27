@@ -5,3 +5,6 @@ Black #060406 ground; #0c060b blackened-rose surfaces; #fff5f9 text; #dfb1c4 sec
 
 ## Evidence map v0.7
 Observed routes occupy disjoint horizontal lanes; nodes and redirect targets are explicit, arrows never cross unrelated paths. Up to four shortest loopless eligible routes. Green is selected recorded evidence only (not security certification); muted dashed lines are observed alternates; red marks explicit exclusions or configured rejection reasons. Unknown/failure evidence uses neutral dashed borders. Synthetic example labels itself illustrative. Manual exclusions are separate from source evidence and saved in local presets; planner excludes every dependent request. The isolated Chromium capture is local CLI only; hosted studio never navigates pages.
+
+## 0.8 refinement
+Near-black editorial tool layout prioritizes actual route evidence above saved library, fewer borders, subtle neutral separators, restrained rose only for brand and controls. Green selected evidence/red rejected/neutral unknown semantics unchanged. Extension is compact three-section Inspect / Isolated runner / Routes workspace, real job state and route planning after locally captured graph; no fake activity animation. New runner connection is an explicit optional capability.

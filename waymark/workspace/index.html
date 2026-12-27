@@ -16,15 +16,10 @@
 </header>
 <main>
   <section class="overview">
-    <div><h1>Navigation studio.</h1><p>Maintain your routes, inspect captured evidence and plan every step. Browser-local workspace; no website is visited here.</p></div>
+    <div><h1>Navigation studio.</h1><p>Review real captures from your local isolated runner, compare routes, and maintain presets. This studio never browses pages.</p></div>
     <div class="source"><span id="source">Loading example</span><code id="origin">—</code></div>
   </section>
-  <section class="pane library-panel">
-  <div><h2>Saved navigations</h2><p>Keep up to eight locally saved graph-and-route presets. Storage stays in this browser; export .waymark to use in the extension.</p></div>
-  <form id="preset-form"><label for="preset-name">Preset name</label><input id="preset-name" maxlength="64" placeholder="e.g. Documentation review" required><button id="preset-save" class="primary" disabled>Save current route</button></form>
-  <p id="library-status" role="status">No presets yet.</p><div id="presets" class="presets"></div>
-  <details><summary>Local activity history</summary><ol id="history" class="history"></ol></details>
-</section>
+  
 <p class="notice" id="status" role="status">Reading graph…</p>
   <div class="layout">
     <aside class="rail pane">
@@ -54,7 +49,13 @@
       <p class="hint">Export contains versioned paths and redirect evidence only. Run CLI replay against the same explicitly owned loopback origin.</p>
     </aside>
   </div>
-  <section class="pane audit-panel">
+  <section class="pane library-panel">
+  <div><h2>Saved navigations</h2><p>Keep up to eight locally saved graph-and-route presets. Storage stays in this browser; export .waymark to use in the extension.</p></div>
+  <form id="preset-form"><label for="preset-name">Preset name</label><input id="preset-name" maxlength="64" placeholder="e.g. Documentation review" required><button id="preset-save" class="primary" disabled>Save current route</button></form>
+  <p id="library-status" role="status">No presets yet.</p><div id="presets" class="presets"></div>
+  <details><summary>Local activity history</summary><ol id="history" class="history"></ol></details>
+</section>
+<section class="pane audit-panel">
   <div class="audit-head"><div><h2>Document outage analysis</h2><p>What if one baseline document becomes unavailable? Test every recorded GET target, including redirect hops, against this graph.</p></div><button id="contingency-reset" class="minor" disabled>Reset scenario</button></div>
   <p class="audit-status" id="contingency-status" role="status">Choose endpoints to evaluate.</p>
   <div id="contingency-cases" class="contingency-cases"></div>
@@ -69,7 +70,7 @@
   <div class="audit-actions"><button id="audit-plan" class="minor" disabled>Select candidate</button><button id="audit-export" class="minor" disabled>Export audit JSON</button></div>
   <p class="hint">Missing evidence is inconclusive, not proof of deletion. Discovery and replay require the local CLI; Blood Browser is not integrated.</p>
 </section>
-<footer class="footer"><span>v0.7.1 · numeric-loopback owned fixtures only</span><span>Extension: explicit tab inspection • CLI: owned loopback discovery/replay • No remote crawler</span></footer>
+<footer class="footer"><span>v0.8 · numeric-loopback owned fixtures only</span><span>Extension: per-tab optional isolated runner • Studio: import/export only • No remote crawler</span></footer>
 </main>
 <script type="module" src="/workspace/app.mjs"></script>
 </body></html>

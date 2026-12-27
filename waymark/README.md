@@ -5,7 +5,7 @@
 **Map the links. Plan the route. Verify every hop.**
 
 [![Waymark CI](https://github.com/revankarsushant46-cyber/Waymark-navigator/actions/workflows/waymark.yml/badge.svg)](https://github.com/revankarsushant46-cyber/Waymark-navigator/actions/workflows/waymark.yml)
-![Version](https://img.shields.io/badge/Experiment-v0.7.1-14685e)
+![Version](https://img.shields.io/badge/Experiment-v0.8-14685e)
 ![Scope](https://img.shields.io/badge/Scope-owned%20loopback%20fixtures-47655b)
 
 </div>
@@ -16,7 +16,7 @@ routes using Dijkstra's algorithm, and exports a versioned, inspectable
 `.waymark` file. Replay stops if the observed link or verified redirect chain
 is missing or changed.
 
-**v0.7.1 deliberately supports only explicitly owned, read-only numeric-loopback
+**v0.8 deliberately supports only explicitly owned, read-only numeric-loopback
 HTTP fixtures** (e.g. `http://127.0.0.1:4180`). It does not crawl arbitrary
 websites, automate accounts, click buttons, submit forms, capture credentials,
 solve CAPTCHA, or attempt bot-detection evasion.
@@ -95,7 +95,7 @@ For both discover and replay, lower the per-run HTTP request budget with
 `--max-requests N` (1–96); each redirect GET consumes that budget. This is a
 network work bound, not a measurement of browser memory or elapsed time.
 
-v0.7.1 also bounds accumulated eligible HTML body chunks (default 16 MiB, configurable via `--max-body-bytes`, hard configured maximum 96 MiB), and cumulative monotonic HTTP GET waiting (default 30,000 ms, configurable via `--max-network-ms`, maximum 480,000 ms). Failed/partial HTML consumes delivered chunk budget; rejected response headers/redirect bodies and OS/socket buffering are not counted. The byte limit is conservative body-work accounting, not a hard TCP traffic cap. Each GET deadline is clamped to the aggregate time remaining; event-loop scheduling and browser parsing can take longer. Discovery stops with `BODY_BUDGET` or `NETWORK_TIME_BUDGET` (bounded graph if at least one page observed); replay stops. If the saved route's exact GET cost plus the initial GET exceeds `--max-requests`, replay returns stopped with zero requests before starting Chromium. No automatic retries or fallback. Older strict v1 readers may reject the added diagnostic reason codes.
+v0.8 also bounds accumulated eligible HTML body chunks (default 16 MiB, configurable via `--max-body-bytes`, hard configured maximum 96 MiB), and cumulative monotonic HTTP GET waiting (default 30,000 ms, configurable via `--max-network-ms`, maximum 480,000 ms). Failed/partial HTML consumes delivered chunk budget; rejected response headers/redirect bodies and OS/socket buffering are not counted. The byte limit is conservative body-work accounting, not a hard TCP traffic cap. Each GET deadline is clamped to the aggregate time remaining; event-loop scheduling and browser parsing can take longer. Discovery stops with `BODY_BUDGET` or `NETWORK_TIME_BUDGET` (bounded graph if at least one page observed); replay stops. If the saved route's exact GET cost plus the initial GET exceeds `--max-requests`, replay returns stopped with zero requests before starting Chromium. No automatic retries or fallback. Older strict v1 readers may reject the added diagnostic reason codes.
 
 The fixture's archived guide path redirects twice. Waymark prefers a route
 through `/docs` to `/guide` with **two GET hops**, rather than the archived
@@ -192,7 +192,7 @@ login, submit, pagination queries, or arbitrary site actions is attempted.
 
 ### Limits and failure behavior
 
-| Budget | v0.7.1 |
+| Budget | v0.8 |
 | --- | ---: |
 | Verified pages | 32 maximum (configurable lower) |
 | Eligible links per page | 32 |
@@ -256,8 +256,11 @@ For a future resource experiment, run repeat trials on an isolated environment
 with pinned versions, fixed site graph/route, cold and warm starts separated,
 whole process-tree peak memory and elapsed time measured by a trustworthy
 external monitor; verify identical graph/replay results before comparing.
-No performance or memory-saving claim is made in v0.7.1.
+No performance or memory-saving claim is made in v0.8.
 
-## Browser extension (separate local surface)
+## Browser extension and optional isolated runner
 
 Package with `node extension/package.mjs /path/to/new-folder` from waymark; choose that folder as Load unpacked in Edge/Chrome. See [extension README](extension/README.md) for precise scope and permission instructions. The extension never automatically navigates external websites. Passive HTTPS inspection records no paths or text; local route guidance uses manual navigation with destination observation only, not redirect-chain verification. Each tab gets its own temporary session, cleared on close. The studio is browser-local; file export/import is the interoperability path. Actual toolbar user-gesture integration must be tested in the user's browser; automated Chromium loads the real package, exercises its guard, isolated session storage and exact DOM function on synthetic local fixture. No all-host permissions are added.
+
+### Native local connection v0.8
+The extension optionally requests nativeMessaging only on explicit owned-fixture job. [Native host setup](native/README.md) explains a current-user Windows registration pinned to the actual unpacked extension ID and one explicitly owned numeric-loopback origin. No HTTP listener or broad host permission. One bounded framed request per process; strict input/output schema and verified caller/installed origin. Capture/verify use a fresh Playwright Chromium offline parser and manual origin-gated HTTP, at most 16 pages/48 GETs/8 MiB body/10 s HTTP wait and a 45 s host job deadline (not a hard realtime guarantee). Two explicit simultaneous extension jobs maximum; browser tab navigation/removal, optional permission removal or Cancel disconnects the port. No scripts or arbitrary URLs accepted; no signed-in profile sharing. User chooses observed destinations, flags/excludes paths and saves local route files after capture. This is not malware verification or external site crawling. Actual Windows registration and real activeTab toolbar permission need manual testing.
