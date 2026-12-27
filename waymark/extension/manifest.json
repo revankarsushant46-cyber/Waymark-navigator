@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Waymark Navigator",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Explicit current-tab inspection and local route guidance. No background crawling.",
   "permissions": [
     "activeTab",
@@ -10,7 +10,13 @@
   ],
   "action": {
     "default_title": "Waymark Navigator",
-    "default_popup": "popup.html"
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "assets/icon16.png",
+      "32": "assets/icon32.png",
+      "48": "assets/icon48.png",
+      "128": "assets/icon128.png"
+    }
   },
   "background": {
     "service_worker": "worker.mjs",
@@ -18,5 +24,11 @@
   },
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'none'"
+  },
+  "icons": {
+    "16": "assets/icon16.png",
+    "32": "assets/icon32.png",
+    "48": "assets/icon48.png",
+    "128": "assets/icon128.png"
   }
 }

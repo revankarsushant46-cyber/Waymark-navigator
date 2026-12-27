@@ -1,10 +1,4 @@
-# Waymark navigation studio — Night Rose
-**Mode:** Operate. Focused navigation maintenance, not a security command center.
-User-pinned visual direction: matte black backdrop, restrained deep pink/rose with red
-attention flags, heavy large headings, thin symbols and clean spacious layouts.
-A real directed graph is the signature. White text on charcoal, rose only for routes,
-selection and action; red warnings communicate limitations, not malware verdicts.
-No gradients on controls, no generic decorative illustrations. Responsive stacked
-workspace, explicit local storage/history/flags, real Dijkstra search trace with
-settled nodes and successful relaxations, reduced-motion respected. Extension uses
-same visual vocabulary in a compact popup, with independent tab-specific status.
+# Waymark / Obsidian Rose
+**Mode:** Operate. User-pinned visual refinement: true near-black surfaces, sharp dark-pink/red gradient accents, elegant typography, realistic subtle material edges, no gray wash.
+DM Sans chosen after rendering DM Sans, Work Sans and Jost specimens: its open humanist forms and calm rhythm keep route details readable while the bold face feels composed rather than angular. The original 400/700 TTF files and supplied SIL OFL license are self-hosted from the environment's licensed font bundle. No CDN. Brand mark is an authored continuous waypoint W, destination ring with check, from rose to red, one shared SVG and raster extension toolbar icons.
+Black #060406 ground; #0c060b blackened-rose surfaces; #fff5f9 text; #dfb1c4 secondary; #381426 borders. Gradient limited to primary controls and selected route signal. Subtle inset highlight and restrained depth, no gray surfaces or ornamental glow. Existing responsive graph, saved presets and actual trace remain functional; red indicates an interruption, not a security verdict.

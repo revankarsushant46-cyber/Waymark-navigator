@@ -107,6 +107,13 @@ test("real workspace import, graph selection, route export and small viewport",{
   try{
     await page.goto(origin);
     await page.getByText("Illustrative example",{exact:true}).waitFor();
+    const brand=await page.evaluate(async()=>{
+      const faces=[...await document.fonts.load('700 28px "DM Sans"'),...await document.fonts.load('400 16px "DM Sans"')];
+      const logo=document.querySelector(".waymark-mark"),primary=document.querySelector(".primary");
+      await logo.decode();return {fonts:faces.map(f=>[f.family,f.status]),logo:logo.naturalWidth,bg:getComputedStyle(document.body).backgroundColor,gradient:getComputedStyle(primary).backgroundImage};
+    });
+    assert.ok(brand.fonts.length>=2&&brand.fonts.every(f=>f[0].includes("DM Sans")&&f[1]==="loaded"));
+    assert.ok(brand.logo>0);assert.equal(brand.bg,"rgb(6, 4, 6)");assert.match(brand.gradient,/linear-gradient/);
     assert.equal(await page.locator("#cost").textContent(),"2");
     assert.equal(await page.locator("#page-count").textContent(),"6");
     await page.locator("#trace").click();

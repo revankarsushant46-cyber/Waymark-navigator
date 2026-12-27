@@ -6,3 +6,5 @@ if(dest===root||dest===dirname(root))throw Error("Choose a separate output direc
 await mkdir(dest,{recursive:false});
 for(const file of ["manifest.json","popup.html","popup.css","popup.mjs","worker.mjs","inspector.mjs","README.md"])await copyFile(resolve(root,file),resolve(dest,file));
 await copyFile(resolve(root,"../lib/model.mjs"),resolve(dest,"model.mjs"));
+
+await cp(resolve(root,"../workspace/assets"),resolve(dest,"assets"),{recursive:true});
