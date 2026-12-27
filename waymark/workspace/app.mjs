@@ -71,9 +71,16 @@ function renderMap(){
       if(routeTargets(candidate).some(p=>flags.includes(p))&&!display.some(x=>sameRoute(x.route,candidate)))display.push({route:candidate,status:"excluded"});
     }
   }
-  const W=132,H=43,DX=174,P=22,rowHeight=112;
+  const H=43,P=20,rowHeight=112;
   const maxTargets=Math.max(1,...display.map(item=>routeTargets(item.route).length));
-  const width=Math.max(700,P*2+(maxTargets-1)*DX+W),height=Math.max(180,display.length*rowHeight+P);
+  const available=$("map-scroll").clientWidth;
+  // Fit ordinary desktop lanes into the actual center panel, not the window.
+  // Narrow layouts and long routes keep readable nodes and inner scrolling.
+  const fit=available>=480&&maxTargets<=5;
+  const gap=fit?Math.max(18,Math.min(30,Math.floor(available/23))):42;
+  const W=fit?Math.max(64,Math.min(132,Math.floor((available-P*2-gap*(maxTargets-1))/maxTargets))):132;
+  const DX=W+gap,contentWidth=P*2+(maxTargets-1)*DX+W;
+  const width=Math.max(fit?available:700,contentWidth),height=Math.max(180,display.length*rowHeight+P);
   svg.setAttribute("viewBox","0 0 "+width+" "+height);svg.setAttribute("width",width);svg.setAttribute("height",height);
   if(!display.length){const msg=S("text",{x:P,y:70,fill:"#e3b5c8","font-size":15});msg.textContent="No observed route for these endpoints and exclusions.";svg.append(msg);return;}
   const defs=S("defs");
@@ -87,7 +94,7 @@ function renderMap(){
     const {route:lane,status}=item,targets=routeTargets(lane),y=P+index*rowHeight,color=colors[status];
     const heading=S("text",{x:P,y:y+13,fill:color,"font-size":13,"font-weight":700});
     heading.textContent=(status==="chosen"?"Selected · recorded checks passed":status==="alternate"?"Observed alternate":"Excluded by your scenario / flag")+" · "+lane.cost+" GET hops";svg.append(heading);
-    const positions=targets.map((path,i)=>({path,x:i===targets.length-1&&targets.length>1?width-P-W:P+i*DX,y:y+29}));
+    const positions=targets.map((path,i)=>({path,x:P+i*DX,y:y+29}));
     let hopIndex=0;
     for(const step of lane.steps){
       const requested=[step.href,...step.redirects];
@@ -105,7 +112,7 @@ function renderMap(){
       g.classList.add("graph-node","lane-"+status);if(known){g.setAttribute("tabindex","0");g.setAttribute("role","button");g.setAttribute("aria-label","Set "+role+" to "+path);g.addEventListener("click",()=>choose(path));g.addEventListener("keydown",event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();choose(path);}});}
       const border=flagged?"#ff667e":status==="chosen"?"#4fae85":status==="excluded"?"#9d3a4c":"#74536d";
       g.append(S("rect",{x,y:ny,width:W,height:H,rx:7,fill:flagged?"#300a13":status==="chosen"?"#0a1c14":"#120911",stroke:border,"stroke-width":endpoint?1.8:1}));
-      const label=S("text",{x:x+10,y:ny+17,fill:"#fff4f8","font-size":12,"font-family":"ui-monospace,Consolas,monospace"});label.textContent=path.length>19?path.slice(0,17)+"…":path;g.append(label);
+      const label=S("text",{x:x+10,y:ny+17,fill:"#fff4f8","font-size":12,"font-family":"ui-monospace,Consolas,monospace"});const chars=Math.max(6,Math.floor((W-19)/7));label.textContent=path.length>chars?path.slice(0,chars-1)+"…":path;g.append(label);
       const info=S("text",{x:x+10,y:ny+32,fill:flagged?"#ffc0cd":color,"font-size":10});info.textContent=flagged?"USER EXCLUDED":i===0?"START":i===positions.length-1?"DESTINATION":known?"OBSERVED PAGE":"REDIRECT HOP";g.append(info);
       const tip=S("title");tip.textContent=path;g.append(tip);svg.append(g);
     }
@@ -305,5 +312,6 @@ $("trace").addEventListener("click",async()=>{
 });
 $("flag-filter").addEventListener("input",renderFlags);
 $("clear-flags").addEventListener("click",()=>{manualFlags.clear();forcedRoute=null;render();});
+window.addEventListener("resize",()=>{traceToken++;renderMap();});
 renderLibrary();
 example();
