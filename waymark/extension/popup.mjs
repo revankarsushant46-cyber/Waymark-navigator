@@ -1,7 +1,7 @@
 import {LIMITS,parseArtifact,validateRoute,validateGraph,artifactJSON} from "./model.mjs";
 import {sessionKey,scopeOf,newSession,bindRoute,evaluateSession,armManual,inspectDocument,routeAllowed} from "./inspector.mjs";
 import {routeLanes,isRejected} from "./routes.mjs";
-import {LIBRARY_KEY,validateLibrary} from "./session-library.mjs";
+import {LIBRARY_KEY,validateLibrary,validateBackup,backupLibrary,BACKUP_MAX_BYTES} from "./session-library.mjs";
 const $=id=>document.getElementById(id);let active=null,scope=null,session=null,observation=null,busy=false,job=null,goal=null,library=[];
 function message(s,warn=false){$("status").textContent=s;$("status").classList.toggle("warn",warn);}
 async function getActive(){
@@ -125,20 +125,20 @@ async function startNative(action){
 $("capture").addEventListener("click",()=>startNative("capture"));
 $("verify").addEventListener("click",()=>startNative("verify"));
 $("cancel").addEventListener("click",async()=>{if(active)await chrome.runtime.sendMessage({type:"cancel-native",tabId:active.id});});
-function download(value,name){
-  const url=URL.createObjectURL(new Blob([artifactJSON(value)],{type:"application/json"})),a=E("a");a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+function download(value,name,compact=false){
+  const url=URL.createObjectURL(new Blob([compact?JSON.stringify(value)+"\n":artifactJSON(value)],{type:"application/json"})),a=E("a");a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 $("graph-export").addEventListener("click",()=>{const graph=graphFromJob();if(graph)download(graph,"waymark-capture.json");});
 $("route-export").addEventListener("click",()=>{if(session?.route)download(session.route,"route.waymark");});
 function renderLibrary(){
   const root=$("saved-routes");root.replaceChildren();
-  const matches=library.filter(item=>item.route.origin===session?.origin);
+  const matches=library;$("backup-export").disabled=!library.length;
   for(const item of matches){const row=E("div",undefined,"result-row"),actions=E("div",undefined,"actions");
-    row.append(E("strong",item.name),E("code",item.route.start+" → "+item.route.destination));
-    actions.append(button("Load",async()=>{try{await persist(bindRoute(session,item.route));observation=null;message("Route loaded for this exact local origin.");render();}catch{message("Route blocked by origin or document exclusions.",true);}}),
-      button("Remove",async()=>{if(confirm("Remove this saved local route?"))await chrome.runtime.sendMessage({type:"route-library",action:"remove",item:item.id});}));
+    row.append(E("strong",item.name),E("code",item.route.origin+" · "+item.route.start+" → "+item.route.destination));
+    const loadButton=button("Load",async()=>{try{await persist(bindRoute(session,item.route));observation=null;message("Route loaded for this exact local origin.");render();}catch{message("Route blocked by origin or document exclusions.",true);}});loadButton.disabled=!compatible()||item.route.origin!==session?.origin;
+    actions.append(loadButton,button("Remove",async()=>{if(confirm("Remove this saved local route?"))await chrome.runtime.sendMessage({type:"route-library",action:"remove",item:item.id});}));
     row.append(actions);root.append(row);}
-  if(!matches.length)root.append(E("p","No saved route for this local origin."));
+  if(!matches.length)root.append(E("p","No saved routes."));
 }
 $("save-route").addEventListener("submit",async event=>{
   event.preventDefault();const name=$("route-name").value.trim();if(!name||!session?.route)return;
@@ -154,3 +154,15 @@ chrome.storage.onChanged.addListener((changes,area)=>{
   if(active){const key=sessionKey(active.id),jk="waymark-job:"+active.id;const stored=await chrome.storage.session.get([key,jk]);session=stored[key]??null;job=stored[jk]??null;}
   library=validateLibrary((await chrome.storage.local.get(LIBRARY_KEY))[LIBRARY_KEY]??[]);render();
 }catch{message("Local session/library unavailable.",true);render();}})();
+
+$("backup-export").addEventListener("click",()=>{if(library.length)download(backupLibrary(library),"waymark-library.json",true);});
+$("backup-import").addEventListener("click",()=>$("backup-file").click());
+$("backup-file").addEventListener("change",async e=>{
+  try{const file=e.target.files?.[0];if(!file||file.size>BACKUP_MAX_BYTES)throw Error("Invalid size");
+    const backup=validateBackup(parseArtifact(new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer())));
+    if(!confirm("Merge "+backup.items.length+" saved route(s) into this device’s library? Existing routes are not overwritten."))return;
+    const result=await chrome.runtime.sendMessage({type:"route-library",action:"merge",item:backup});
+    if(!result?.ok)throw Error("Merge rejected");message("Backup merged into this device’s library.");
+  }catch{message("Backup rejected: invalid data, conflicting route ID, or library limit. No entries changed.",true);}
+  finally{e.target.value="";}
+});
