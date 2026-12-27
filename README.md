@@ -4,7 +4,7 @@
 
 **Map the links. Plan the route. Verify every hop.**
 
-![Version](https://img.shields.io/badge/Experiment-v0.7.1-14685e)
+![Version](https://img.shields.io/badge/Experiment-v0.8-14685e)
 ![Node](https://img.shields.io/badge/Runtime-Node%2022%2B-354f52)
 ![Engine](https://img.shields.io/badge/Browser-Chromium-47655b)
 
@@ -18,7 +18,7 @@ route, export a portable `.waymark` file, and verify each hop in a fresh browser
 context. Compare a saved route against a new graph before deciding whether to
 replan it.
 
-> **Safe experimental scope:** v0.7.1 runs only on explicitly owned, read-only
+> **Safe experimental scope:** v0.8 runs only on explicitly owned, read-only
 > numeric-loopback HTTP fixtures. It is not a general-purpose web crawler, an
 > account automation agent or a deployed SaaS. No CAPTCHA bypass, external
 > websites, form submission, credential capture or arbitrary page scripting.
@@ -103,6 +103,10 @@ Waymark and the original analytics application.
 **Blood Browser is a future experiment, not an installed or benchmarked backend.**
 The current implementation uses Chromium. See the developer guide for the
 isolated adapter requirements and resource comparison methodology.
+
+## Browser extension
+
+The optional isolated native runner now connects the extension to a locally installed Chromium engine, for explicitly owned loopback fixtures only. Per-tab jobs, redacted capture evidence, route selection, document exclusions and local route library; no browser-profile sharing or remote crawling. Follow the [native setup](waymark/native/README.md) and [extension guide](waymark/extension/README.md).
 
 ## Documentation
 

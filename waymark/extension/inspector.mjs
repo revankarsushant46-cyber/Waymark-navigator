@@ -6,9 +6,14 @@ export function scopeOf(raw){
   if(url.protocol==="https:")return {origin:url.origin,kind:"https",path:null};
   try{localOrigin(url.origin);if(url.search||url.hash)return null;return {origin:url.origin,kind:"loopback",path:safePath(url.pathname)};}catch{return null;}
 }
-export function newSession(scope){return {origin:scope.origin,kind:scope.kind,route:null,index:0,pending:false,stopped:false,stale:false};}
+export function newSession(scope){return {origin:scope.origin,kind:scope.kind,route:null,excludedPaths:[],index:0,pending:false,stopped:false,stale:false};}
+export function routeAllowed(route,flags=[]){
+  if(!Array.isArray(flags)||flags.length>31||new Set(flags).size!==flags.length)return false;
+  try{flags.forEach(safePath);validateRoute(route);}catch{return false;}
+  const blocked=new Set(flags);return !blocked.has(route.start)&&!route.steps.some(e=>blocked.has(e.from)||blocked.has(e.href)||e.redirects.some(x=>blocked.has(x)));
+}
 export function bindRoute(session,route){
-  validateRoute(route);if(session.kind!=="loopback"||route.origin!==session.origin)throw Error("Route origin mismatch.");
+  validateRoute(route);if(session.kind!=="loopback"||route.origin!==session.origin||!routeAllowed(route,session.excludedPaths??[]))throw Error("Route origin or exclusion mismatch.");
   return {...session,route,index:0,pending:false,stopped:false,stale:true};
 }
 export function evaluateSession(session,scope,observation){

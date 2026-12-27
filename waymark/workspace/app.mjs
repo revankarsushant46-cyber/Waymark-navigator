@@ -110,8 +110,8 @@ function renderMap(){
       const flagged=flags.includes(path),known=graph.nodes.includes(path),endpoint=i===0||i===positions.length-1;
       const g=S("g",{"data-path":path});
       g.classList.add("graph-node","lane-"+status);if(known){g.setAttribute("tabindex","0");g.setAttribute("role","button");g.setAttribute("aria-label","Set "+role+" to "+path);g.addEventListener("click",()=>choose(path));g.addEventListener("keydown",event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();choose(path);}});}
-      const border=flagged?"#ff667e":status==="chosen"?"#4fae85":status==="excluded"?"#9d3a4c":"#74536d";
-      g.append(S("rect",{x,y:ny,width:W,height:H,rx:7,fill:flagged?"#300a13":status==="chosen"?"#0a1c14":"#120911",stroke:border,"stroke-width":endpoint?1.8:1}));
+      const border=flagged?"#ff667e":status==="chosen"?"#4fae85":status==="excluded"?"#9d3a4c":"#5c4d5a";
+      g.append(S("rect",{x,y:ny,width:W,height:H,rx:7,fill:flagged?"#300a13":status==="chosen"?"#0c1b15":"#151218",stroke:border,"stroke-width":endpoint?1.8:1}));
       const label=S("text",{x:x+10,y:ny+17,fill:"#fff4f8","font-size":12,"font-family":"ui-monospace,Consolas,monospace"});const chars=Math.max(6,Math.floor((W-19)/7));label.textContent=path.length>chars?path.slice(0,chars-1)+"…":path;g.append(label);
       const info=S("text",{x:x+10,y:ny+32,fill:flagged?"#ffc0cd":color,"font-size":10});info.textContent=flagged?"USER EXCLUDED":i===0?"START":i===positions.length-1?"DESTINATION":known?"OBSERVED PAGE":"REDIRECT HOP";g.append(info);
       const tip=S("title");tip.textContent=path;g.append(tip);svg.append(g);

@@ -1,12 +1,36 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Waymark Navigator</title><link rel="stylesheet" href="popup.css"></head><body>
-<header><img class="waymark-mark" src="assets/mark.svg" alt="" width="42" height="42"><div><h1>Waymark.</h1><span>Independent current-tab session</span></div></header>
-<p id="status" role="status">Open a page, then explicitly inspect this tab.</p>
+<header><img class="waymark-mark" src="assets/mark.svg" alt="" width="42" height="42"><div><h1>Waymark.</h1><span id="tab-mode">Current-tab session</span></div><button id="reset" class="quiet" title="Clear only this tab session">Clear</button></header>
 <div class="scope" id="scope">No bound origin</div>
-<label for="query">Find literal text (optional)</label><input id="query" maxlength="80" placeholder="A phrase visible on this page" autocomplete="off">
-<button class="primary" id="inspect">Inspect current tab</button>
-<p class="hint">No background scan. Search checks limited visible text locally, never sends or stores it. HTTPS link counts only; not a safety or content-authenticity verdict.</p>
-<section id="evidence" hidden><h2>Observed evidence</h2><p id="counts"></p><p id="match"></p></section>
-<section><h2>Local route guide</h2><p id="guide">Owned numeric-loopback .waymark routes only. Follow links yourself; redirect history is not verified here.</p>
-<div class="actions"><button id="import" disabled>Import route</button><button id="arm" disabled>Prepare next step</button><input id="file" type="file" accept=".waymark,.json" hidden></div></section>
-<button id="reset" class="quiet">Clear this tab session</button>
+<p id="status" role="status">Explicitly inspect this tab to begin.</p>
+<nav class="tabs" aria-label="Session sections"><button id="view-inspect" aria-pressed="true">Inspect</button><button id="view-runner" aria-pressed="false">Isolated runner</button><button id="view-routes" aria-pressed="false">Routes</button></nav>
+<main>
+<section id="inspect-panel" class="panel">
+  <h2>Current-page evidence</h2>
+  <label for="query">Find literal text (optional)</label><input id="query" maxlength="80" placeholder="A phrase visible on this page" autocomplete="off">
+  <button class="primary wide" id="inspect">Inspect current tab</button>
+  <p class="hint">HTTPS is passive, current-tab only. No background scanning, raw text storage or safety verdict.</p>
+  <div id="evidence" hidden class="evidence"><h3>Observed, not proof</h3><p id="counts"></p><p id="match"></p></div>
+</section>
+<section id="runner-panel" class="panel" hidden>
+  <h2>Separate browser</h2><p>Owned read-only numeric-loopback fixtures only. Optional installed native host uses fresh script-disabled Chromium, not this signed-in browser.</p>
+  <label class="confirm"><input type="checkbox" id="owned"> I own this local read-only fixture.</label>
+  <div class="actions"><button class="primary" id="capture" disabled>Isolated capture</button><button id="verify" disabled>Verify route</button></div>
+  <p id="job-status" class="job" role="status">No isolated job started.</p>
+  <button id="cancel" disabled>Cancel job</button>
+  <div id="capture-result" hidden><h3>Captured evidence</h3><p id="capture-count"></p><div id="capture-rejections" class="results"></div><button id="graph-export">Export graph</button>
+    <label for="destination-filter">Find destination</label><input id="destination-filter" placeholder="Filter verified paths"><div id="destinations" class="results"></div>
+    <div id="planned-routes" class="results"></div>
+    <details><summary>Flag document dependencies</summary><div id="flag-list" class="results"></div></details>
+  </div>
+  <p id="native-help" class="hint">Install the optional native host from the repository using the included Windows instructions. No fallback to unsafe exploration.</p>
+</section>
+<section id="routes-panel" class="panel" hidden>
+  <h2>Route library</h2><p id="guide">Owned-loopback routes only. Manual guide does not verify redirects.</p>
+  <div class="actions"><button id="import" disabled>Import route</button><button id="arm" disabled>Prepare next step</button><button id="route-export" disabled>Export route</button><input id="file" type="file" accept=".waymark,.json" hidden></div>
+  <form id="save-route"><label for="route-name">Save this route locally</label><input id="route-name" maxlength="64" placeholder="Route name" required><button id="save" disabled>Save route</button></form>
+  <div id="saved-routes" class="results"></div>
+  <p class="hint">Saved library contains only explicitly saved owned-loopback route files. Up to eight entries. No remote URLs, credentials, or search text.</p>
+</section>
+</main>
+<footer>WAYMARK · 0.8 · PREVIEW <span>No security guarantee</span></footer>
 <script type="module" src="popup.mjs"></script></body></html>
