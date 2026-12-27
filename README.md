@@ -1,3 +1,10 @@
+# Repository projects
+
+- **[Waymark Navigator](waymark/README.md)** — experimental local-first, read-only link-navigation graph, deterministic route planning and verified replay. Separate Node/Chromium module; start from its own guide.
+- **ZeroTrack Analytics** — existing Python analytics project, preserved below with its original entry point and architecture.
+
+---
+
 <div align="center">
 
 # ◉ ZeroTrack

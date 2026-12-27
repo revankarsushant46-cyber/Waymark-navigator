@@ -1,0 +1,208 @@
+<div align="center">
+
+# Waymark Navigator
+
+**Map the links. Plan the route. Verify every hop.**
+
+[![Waymark CI](https://github.com/revankarsushant46-cyber/ZeroTrack/actions/workflows/waymark.yml/badge.svg)](https://github.com/revankarsushant46-cyber/ZeroTrack/actions/workflows/waymark.yml)
+![Version](https://img.shields.io/badge/Experiment-v0.1-14685e)
+![Scope](https://img.shields.io/badge/Scope-owned%20loopback%20fixtures-47655b)
+
+</div>
+
+Waymark is an experimental developer-oriented **read-only navigation graph and
+route replay tool**. It maps eligible hyperlinks, computes minimum HTTP GET-hop
+routes using Dijkstra's algorithm, and exports a versioned, inspectable
+`.waymark` file. Replay stops if the observed link or verified redirect chain
+is missing or changed.
+
+**v0.1 deliberately supports only explicitly owned, read-only numeric-loopback
+HTTP fixtures** (e.g. `http://127.0.0.1:4180`). It does not crawl arbitrary
+websites, automate accounts, click buttons, submit forms, capture credentials,
+solve CAPTCHA, or attempt bot-detection evasion.
+
+## Use it
+
+Requirements: Node 22+, npm, Playwright and its Chromium runtime. We pin
+Playwright 1.62.1 (whose core dependency is pinned by the package). Install
+only in your local isolated development environment:
+
+```sh
+cd waymark
+npm install
+npx playwright install chromium
+# Linux may also need: npx playwright install --with-deps chromium
+```
+
+Terminal 1 — start the fictional owned fixture:
+
+```sh
+npm run demo
+```
+
+Terminal 2 — capture, plan, replay:
+
+```sh
+node cli.mjs discover --origin http://127.0.0.1:4180 --start / --owned-local --out map.json
+node cli.mjs plan --graph map.json --from / --to /guide --out guide.waymark
+node cli.mjs replay --origin http://127.0.0.1:4180 --owned-local --route guide.waymark --out verified.json
+```
+
+The fixture's archived guide path redirects twice. Waymark prefers a route
+through `/docs` to `/guide` with **two GET hops**, rather than the archived
+alias with three. This is a deterministic *hop cost*, not latency, runtime
+performance, or a claim that two links are always faster.
+
+### Visual route workspace
+
+```sh
+npm run workspace
+```
+
+Open **http://127.0.0.1:4175**. Import the generated `map.json` graph, select
+start and destination from verified paths, inspect the directed map and exact
+redirect steps, then export a `route.waymark`. The built-in example graph is
+illustrative, not a measured crawl.
+
+The workspace handles graph files in the browser only: no form/network import,
+no remote automation endpoint, no actual page navigation. To replay the export,
+use the CLI with the same explicit origin and `--owned-local` confirmation.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  CLI["CLI: explicit owned origin"] --> Engine["Discovery / replay engine"]
+  Engine --> Adapter["Browser adapter contract"]
+  Adapter --> HTTP["Bounded loopback GET\nmanual redirect checks"]
+  HTTP --> Browser["Offline fresh Chromium\nHTML parse only"]
+  Browser --> Adapter
+  Adapter --> Graph["Verified path + link graph"]
+  Graph --> Search["Deterministic Dijkstra\nGET hop cost"]
+  Search --> Route[".waymark v1 JSON"]
+  Route --> Engine
+  Graph --> UI["Local map workspace"]
+  UI --> Route
+```
+
+There is a deliberate separation between the **network gate** and the
+**browser parser**:
+
+- One explicitly allowed canonical numeric loopback origin, with a high port.
+  Paths use a conservative simple grammar, rejecting query strings, fragments,
+  encodings, dot segments and common protected/action-like path names.
+- Only a bounded manual Node HTTP GET can retrieve a target; no cookies, auth
+  headers or automatic redirect following. Each redirect is checked before
+  the next request. IPv6, hostname/DNS, HTTPS and remote origins are unsupported
+  in this first local experiment.
+- Chromium runs in a fresh offline context, JavaScript disabled, service
+  workers blocked, downloads disabled. The permitted verified document is
+  fulfilled internally from bounded retrieved HTML, with restrictive CSP;
+  all other browser network requests are aborted, never continued.
+- Fixed authored DOM extraction inspects eligible link hrefs and heuristic
+  barrier signals. No scripts from route files, form values, document content,
+  link labels, screenshots, browser credentials, cookies or history are returned
+  or stored in artifacts. Rejected off-origin link strings are discarded.
+- Replay starts fresh, verifies the start, checks each link exists in the
+  current document, validates exact redirect sequence and final URL, then
+  advances. There is no invisible fallback, challenge retry or credential path.
+
+Protected-path and auth/CAPTCHA signals are conservative heuristics, **not a
+complete detector** or guarantee that a GET has no side effects. Run only
+against an explicitly owned, read-only fixture that contains no personal data,
+secrets, account pages or mutable actions. Even GET requests can change a
+server. An offline browser context is not a formally audited OS sandbox, and
+an isolated machine/container remains recommended.
+
+## The .waymark v1 file
+
+A route is plain UTF-8 JSON. Every object and field is validated; unknown keys,
+duplicate keys, invalid URLs, loops, discontinuity, oversized artifacts and
+incorrect costs are rejected before any browser startup.
+
+```json
+{
+  "schema": "waymark.route",
+  "version": 1,
+  "origin": "http://127.0.0.1:4180",
+  "start": "/",
+  "destination": "/guide",
+  "steps": [
+    {"from": "/", "href": "/docs", "to": "/docs", "redirects": [], "cost": 1},
+    {"from": "/docs", "href": "/guide", "to": "/guide", "redirects": [], "cost": 1}
+  ],
+  "cost": 2
+}
+```
+
+A graph stores its version, origin, verified nodes and observed directional
+edges plus capture status/counters. A bounded or stopped graph is incomplete;
+routes from it are supported only over verified edges. Link eligibility is
+intentionally restricted; no representation of SPA interactions, menu clicks,
+login, submit, pagination queries, or arbitrary site actions is attempted.
+
+### Limits and failure behavior
+
+| Budget | v0.1 |
+| --- | ---: |
+| Verified pages | 32 maximum (configurable lower) |
+| Eligible links per page | 32 |
+| Total observed edges | 1,024 |
+| Total document GETs per run | 96 |
+| Redirect hops per navigation | 3 |
+| HTML bytes per document | 1 MiB |
+| Artifact bytes | 2 MiB |
+| Per-document GET deadline | 5 s |
+
+CLI exit 0 means discovery completed or bounded (inspect graph diagnostics),
+route planned, or every replay step verified. Exit 2 means malformed input,
+unavailable path, stopped navigation or other failure. Failed replay reports
+the last verified path and step count; nothing continues past the stop.
+Artifact exports use exclusive creation and refuse to overwrite existing files.
+
+## Test
+
+```sh
+npm test
+```
+
+The offline core suite verifies schema and deterministic weighted shortest
+routes (seeded independent exhaustive oracles), loops, bounds, and replay
+stops. Actual loopback HTTP tests exercise off-origin redirect rejection,
+timeouts, response bounds and artifact safety. Actual Chromium tests cover
+the fixture graph, redirects, authentication/challenge interruptions,
+missing/changed links, no unsolicited script/network side effects, CLI
+discovery/plan/replay, and the visual workspace's selection/export/mobile layout.
+
+The existing [ZeroTrack analytics project](../README.md) remains intact,
+with its original Python entry point and CI. Waymark has a separate workflow.
+
+## Resource-conscious engine roadmap: Blood Browser
+
+The engine consumes an explicit adapter contract, not a specific browser:
+`origin`, `requests`, `visit(href)` returning only validated path,
+redirect sequence, bounded link paths, skip count and truncation signal,
+plus `close()`. It is implemented and tested with Chromium.
+
+Blood Browser is a possible future lightweight parser backend, **not installed,
+executed, integrated or benchmarked here**. The adapter boundary lets us compare
+a separately reviewed, pinned, disposable-isolated runtime on the same owned
+synthetic fixture. It must accept only HTML already retrieved through the
+common origin/size/deadline gate; no live outbound browser network, scripts,
+forms, credential surfaces, or challenge/evasion behavior. An unverified
+adapter protocol is not claimed compatible.
+
+Upstream [security guidance](https://github.com/context-dot-dev/blood-browser/blob/main/SECURITY.md)
+explicitly says its worker processes are **not security sandboxes** and control ports
+can make requests to any address they can reach. Its [support matrix](https://github.com/context-dot-dev/blood-browser/blob/main/docs/SUPPORT.md)
+still describes pre-alpha security/TLS and DevTools coverage gaps. The documented
+HTTP HTML API accepts a URL and processes its page JavaScript; we have no verified
+upstream contract guaranteeing offline, pre-retrieved HTML parsing plus disabled
+scripts/no egress. Simply connecting the CDP or HTTP endpoint would not prove Waymark's
+scope invariants. Do not use an unpinned binary or an environment containing secrets.
+
+For a future resource experiment, run repeat trials on an isolated environment
+with pinned versions, fixed site graph/route, cold and warm starts separated,
+whole process-tree peak memory and elapsed time measured by a trustworthy
+external monitor; verify identical graph/replay results before comparing.
+No performance or memory-saving claim is made in v0.1.
