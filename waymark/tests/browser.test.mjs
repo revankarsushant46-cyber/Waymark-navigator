@@ -119,6 +119,12 @@ test("real workspace import, graph selection, route export and small viewport",{
     assert.ok(brand.logo>0);assert.equal(brand.bg,"rgb(8, 7, 9)");assert.match(brand.gradient,/linear-gradient/);
     assert.equal(await page.locator("#cost").textContent(),"2");
     assert.equal(await page.locator("#page-count").textContent(),"6");
+    assert.equal(await page.locator("#metric-pages").textContent(),"6");
+    assert.equal(await page.locator("#metric-cost").textContent(),"2");
+    assert.equal(await page.locator("#metric-links").textContent(),(await page.locator("#edge-count").textContent()).split(" ")[0]);
+    assert.equal(await page.locator("#metric-requests").textContent(),(await page.locator("#request-count").textContent()).split(" ")[0]);
+    await page.locator('.sidebar nav a[href="#saved"]').click();assert.equal(await page.locator('.sidebar nav a[href="#saved"]').getAttribute("aria-current"),"location");
+    await page.locator('.sidebar nav a[href="#overview"]').click();
     await page.locator("#trace").click();
     await page.getByText(/Search complete · 2 GET hops/).waitFor();
     assert.ok(await page.locator("#graph .settled").count()>1);
@@ -137,7 +143,7 @@ test("real workspace import, graph selection, route export and small viewport",{
     assert.equal(await page.locator("#cost").textContent(),"3");
     assert.match(await page.locator("#contingency-status").textContent(),/Simulating unavailable \/docs/);
     await page.getByRole("button",{name:"Simulate unavailable /guide",exact:true}).click();
-    assert.equal(await page.locator("#cost").textContent(),"—");
+    assert.equal(await page.locator("#cost").textContent(),"—");assert.equal(await page.locator("#metric-cost").textContent(),"—");
     assert.equal(await page.locator("#export").isDisabled(),true);
     await page.locator("#contingency-reset").click();assert.equal(await page.locator("#cost").textContent(),"2");
     assert.deepEqual(scenarioRequests,[]);
@@ -207,12 +213,12 @@ test("real workspace import, graph selection, route export and small viewport",{
     await page.locator("#nodes").getByRole("button",{name:"Set destination to /tutorial",exact:true}).click();
     const screenshotDir=process.env.WAYMARK_SCREENSHOTS;
     const desktopFinalVisible=await page.evaluate(()=>{const view=document.querySelector("#map-scroll").getBoundingClientRect();return [...document.querySelectorAll("#graph .graph-node rect")].every(n=>n.getBoundingClientRect().right<=view.right+1);});assert.equal(desktopFinalVisible,true);
-    if(screenshotDir){await mkdir(screenshotDir,{recursive:true});await page.screenshot({path:path.join(screenshotDir,"workspace-desktop.png")});}
+    if(screenshotDir){await mkdir(screenshotDir,{recursive:true});await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:path.join(screenshotDir,"workspace-desktop.png")});}
     await page.setViewportSize({width:390,height:844});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
     await page.waitForFunction(()=>{const el=document.querySelector("#map-scroll");return el.scrollWidth>el.clientWidth;});
     assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector("#map-scroll")).overflowX),"auto");
     assert.equal(await page.locator("#cost").textContent(),"3");
-    if(screenshotDir)await page.screenshot({path:path.join(screenshotDir,"workspace-mobile.png"),fullPage:true});
+    if(screenshotDir){await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:path.join(screenshotDir,"workspace-mobile.png"),fullPage:true});}
   }finally{await context.close();await browser.close();await close(server);}
 });
